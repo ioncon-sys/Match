@@ -2051,6 +2051,6 @@ function checkDataSources() {
     setStatus_('Check: Superstore lookup', true, 'Off (optional).');
   }
   var key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
-  setStatus_('Check: Claude API key', !!key, key ? 'Saved.' : 'Not set (only needed for recipes).');
+  setStatus_('Check: Claude API key', true, key ? 'Saved.' : 'Not set yet. Only needed for recipes.');
   toast_(report.join(' · ') + '. Details on the Status tab.');
 }

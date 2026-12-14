@@ -4,9 +4,12 @@ Goal: Casey and Casey's wife add items to a shared Google Sheet. Before leaving 
 see, for each item, the cheapest price they can get at Real Canadian Superstore (RCSS) with
 an ad match, and a link to the competitor flyer item to show the cashier.
 
-Status (Dec 14 2026): **built, not yet run against the live sites.** All 7 features are in `src/`
-and pass 19 tests against a fake Google Sheet. Next: paste into the sheet, run *Check data sources*.
-See README.md for setup.
+Status (Dec 14 2026, later): **built; default mode changed to "Links only".** Flipp's terms of use
+(read Dec 14, last updated June 13 2023) forbid scraping and storing its content, so the fallback in section 2
+("assisted mode") is now the default: every row gets tap-to-search links, and deals people type are rule-checked.
+The automatic reader described below is still in the code, off, and has never been run against Flipp.
+Superstore's site returned "403 Forbidden" to an automated request, so shelf prices are typed.
+23 tests pass. See README.md for setup and COMPARISON.md for the Satiafy comparison.
 
 Decided with Casey on Dec 14: Apps Script inside the sheet; postal code V5M 2E9 (Grandview Hwy store);
 shopping days Mon, Tue, Fri; sheet not shared until built; Claude API key OK for recipes.

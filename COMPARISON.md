@@ -35,8 +35,7 @@ page is a free side tool built on the same data.
 
 1. **It isn't your list.** You can't type "corn flour" and have it checked. Its 40 items are whatever it found;
    a personal list comes only from its meal plans.
-2. **No Walmart, T&T, Costco, Buy-Low, FreshCo or No Frills** on the Vancouver Superstore page. Walmart is the
-   store most people ad-match against.
+2. **No Walmart, T&T or Buy-Low** on the Vancouver Superstore page. Walmart is a common store to ad-match against.
 3. **It uses online listings, not flyers.** Superstore's own wording is "competitor's advertisement". Satiafy
    reads that as including an online listing; a cashier may not. This sheet has you save the flyer ad itself.
 4. **Member prices are a risk.** Its methodology says loyalty pricing "is not captured", but sale prices at

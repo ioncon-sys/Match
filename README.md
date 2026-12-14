@@ -2,53 +2,88 @@
 
 A Google Sheet that tells you, before you leave the house, the cheapest price you can get
 at **Real Canadian Superstore (3185 Grandview Hwy)** using Superstore's **Ad Match**, with a link
-to the competitor's flyer item to show the cashier.
+to the competitor's ad to show the cashier.
 
-You both add items on your phones. The sheet finds this week's local flyer prices (from Flipp),
-keeps only prices Superstore's rules allow, and fills in the rest.
+You both add items on your phones. Each item gets a one-tap flyer search. You type the deal you find,
+and the sheet checks it against Superstore's rules and your shopping day, then keeps the history and the savings total.
+
+See [COMPARISON.md](COMPARISON.md) for how this compares with Satiafy's price-match page.
+
+## How a week goes
+
+1. **Add items** on the **List** tab ("corn flour"). Each row gets two links within a minute.
+2. Tap **Search flyers**. It opens Flipp's search for that item near your Superstore.
+   If the same brand and size is cheaper at another store, type on that row:
+   **Best price**, **Store**, **Valid until** (e.g. `Dec 18`), and paste the ad's link into **Ad link**.
+3. Tap **Superstore** to see the shelf price and type it in **Superstore $**. It's remembered for that item.
+4. The row's **Status** tells you whether it counts. The **Checkout** tab collects everything that does.
+5. After shopping, tick **Bought** and tick **Record trip** on Checkout.
+
+Typing the exact product in the **Product** column ("Robin Hood all purpose flour 10 kg") makes the search
+links more precise, and is remembered next time you add that item.
 
 ## What's in the sheet
 
 | Tab | What it's for |
 |---|---|
-| **List** | Type items here ("corn flour"). Tick **Staple** for things you buy all the time and **Bought** after shopping. The sheet fills in the rest. Tap the **Product** cell to choose a different exact product. |
-| **Checkout** | Phone view for the store: only matched items, the price, the store, and an **Open ad** link for the cashier. Has tick-boxes for **Refresh now** and **Record trip**. |
-| **Staples** | Things you buy every week. Put a target price in column B; you get an email when one hits it or is among the lowest prices seen. |
-| **Products** | Which exact product (brand and size) the sheet uses for each item. |
-| **History** | Every price seen, so you can tell if a "sale" is really low. |
+| **List** | Your shared list, the search links, the deals you found, and the verdict on each. |
+| **Checkout** | Phone view for the store: only items that count, the price, the store, and an **Open ad** link. Tick-boxes for **Refresh now** and **Record trip**. |
+| **Staples** | Things you buy every week, each with a search link. Put a target price in column B; you get an email when a deal you typed hits it or is among the lowest prices seen. |
+| **Products** | The exact product and Superstore price remembered for each item. |
+| **History** | Every price you've recorded, so you can tell if a "sale" is really low. |
 | **Trips** | Savings per trip, and the total for the year (top right). |
 | **Recipe** | Paste a recipe or meal plan, tick the box, and its ingredients go on the List. |
 | **Settings** | Postal code, shopping days, which stores Superstore matches, and rule switches. |
-| **Status** | Whether each data source is working, in plain words. |
+| **Status** | Whether everything is working, in plain words. |
 
-## What the Status words on the List mean
+## What the Status words mean
 
 | Status | Meaning |
 |---|---|
+| **Look up** | Nothing typed yet. Tap **Search flyers**. |
+| **Needs date** | You typed a price and store but not the ad's last day. |
 | **Matched** | Ask for Ad Match at this price. The ad is valid on your next shopping day. |
 | **Shop early** | A match, but the ad ends before your next shopping day. Go sooner, or let it go. |
-| **Superstore sale** | Superstore's own flyer is cheapest. No match needed. |
-| **No match** | No flyer price this week that Superstore would accept. *Why / notes* says why. |
-| **Pick product** | Several products fit. Tap the Product cell and choose the exact one. |
-| **Not found** | Nothing with a clear size found. Type a more specific name. |
-| **Source down** | Flipp (or Superstore) didn't answer properly. Prices are left blank on purpose, so nothing wrong is ever shown. You get one email about it. |
+| **Superstore sale** | You typed Superstore as the store: it's their own sale, no match needed. |
+| **No match** | Doesn't count. *Why / notes* says why (store not matched, not cheaper). |
+| **Ad ended** | The ad's last day has passed. |
 
-## The rules it applies (Superstore Ad Match)
+In Automatic mode you may also see **Pick product**, **Not found** and **Source down**.
 
-Counted only when **all** of these are true:
+## The rules (Superstore Ad Match)
 
-- The store is on the competitor list in **Settings**, marked **Yes**.
-- The ad is valid on your next shopping day. Ads that end sooner are flagged **Shop early**.
-- It's the **same brand, product and size**. Different size, different variety, or no size shown means it isn't counted.
-- The price is **not** member-only or loyalty (More Rewards, Scene+, PC Optimum), a coupon, a multi-buy ("2 for $5", "buy 2 get 1"), clearance, a "from" price, or online-only. Per-lb and per-kg prices are off by default.
-- It's cheaper than Superstore's own price.
-- Savings count at most **4 of each item**, Superstore's limit.
+**The sheet checks:**
 
-Two switches in **Settings** let you allow multi-buy or per-weight prices if your store says yes.
+- the store is on the competitor list in **Settings**, marked **Yes**;
+- the ad is still valid on your next shopping day (Mon, Tue or Fri by default);
+- the price is lower than Superstore's;
+- savings count at most **4 of each item**, Superstore's limit.
+
+**You check, when you look at the ad:**
+
+- it's the **same brand, product and size**;
+- the price is **not** member-only (More Rewards, Scene+), a coupon, a multi-buy ("2 for $5"),
+  clearance, or online-only.
+
+Whether a match is honoured is always the store's decision at the till.
+
+## Links only or Automatic
+
+**Settings ▸ Flyer lookup** has two values.
+
+- **Links only (the default).** The sheet never contacts Flipp. You tap, look, and type.
+- **Automatic.** The sheet reads Flipp's flyer data itself, picks the product, applies every rule (including
+  member, multi-buy and size checks) and fills the row in. **Flipp's terms of use do not allow this.** They say
+  you may not "download, copy, capture, scrape or otherwise obtain" its content or "include" it "in any
+  database" (terms last updated June 13 2023). The code is there and tested against sample data only; it has
+  never been run against Flipp. Turning it on is your decision and your risk. Asking Flipp for permission
+  (legal@flipp.com) is the clean way to use it.
+
+Superstore's site refuses automated requests, so shelf prices are typed, not fetched.
 
 ## Set up (about 15 minutes, on a computer)
 
-1. **Open the sheet** "Grocery Price Match" in your Google Drive. If it isn't there, create a blank Google Sheet with that name.
+1. **Open the sheet** [Grocery Price Match](https://docs.google.com/spreadsheets/d/1o1FU1UlBBX1eN4hPjdhHPlNqw6ccWHBsRJYd93h7hzY/edit) in your Google Drive.
 2. In the sheet: **Extensions ▸ Apps Script**.
 3. In the editor, click `Code.gs`, select everything in it and delete it. Paste in all of
    [`dist/Code.gs`](dist/Code.gs) (on GitHub, open the file and click the copy button).
@@ -58,13 +93,14 @@ Two switches in **Settings** let you allow multi-buy or per-weight prices if you
 5. Click 💾 **Save**. In the function box at the top, choose **`setup`** and click **Run**.
    Google asks for permission. Click through. ("Google hasn't verified this app" is normal for your own script:
    **Advanced ▸ Go to project ▸ Allow**.)
-   It needs to: edit this spreadsheet, connect to Flipp and the Claude API, send you emails, and run on a timer.
-6. Go back to the sheet and reload it. A **Price Match** menu appears. Choose **Price Match ▸ Check data sources**,
-   then open the **Status** tab. Every line should say **OK**. If Flipp says PROBLEM, see *If something breaks* below.
+   It asks to: edit this spreadsheet, connect to outside services (the Claude API for recipes), send you emails, and run on a timer.
+6. Go back to the sheet and reload it. A **Price Match** menu appears. Choose **Price Match ▸ Check data sources**
+   and open the **Status** tab. *Flyer lookup* should say **OK**. *Competitor list* says PROBLEM until you've
+   confirmed the stores in **Settings** (see below).
 7. **Recipes (optional):** get an API key at console.anthropic.com (a separate account from your Claude chat
    subscription; add a few dollars of credit). Then **Price Match ▸ Set Claude API key**. The key is kept in the
    script's private settings, never in the sheet.
-8. Add a few items on **List** and choose **Price Match ▸ Run now**.
+8. Add a few items on **List**.
 
 When it's working, share the sheet with your wife (**Share** button, her Google account, Editor).
 She doesn't need to do any of the setup.
@@ -73,21 +109,15 @@ She doesn't need to do any of the setup.
 
 The Google Sheets app doesn't show custom menus, so use the tick-boxes instead:
 
-- **Checkout ▸ Refresh now**: checks everything again.
-- **Checkout ▸ Record trip**: after shopping, saves the savings for every item ticked **Bought** and clears those rows.
+- **Checkout ▸ Refresh now**: re-checks every row.
+- **Checkout ▸ Record trip**: saves the savings for every item ticked **Bought** and clears those rows.
 - **Recipe ▸ Add ingredients to List**: adds the pasted recipe's ingredients.
-
-New items are checked within about a minute of typing them (or within the hour if a run is already going).
 
 ## When it runs
 
-- **Every morning at 6:** one request asks Flipp whether the flyers changed. If they did, or today is a
-  shopping day, or it's been a week, everything is re-checked.
-- **Every hour:** any new items nobody has checked yet. No web requests when there's nothing new.
+- **When you type** an item, a deal or a Superstore price: that row is checked within about a minute.
+- **Every morning at 6:** every row is re-checked, so ads that ended overnight drop off the Checkout tab.
 - **Any time:** Run now (computer) or the Refresh tick-box (phone).
-
-Settings ▸ *Max web requests per run* (150) caps how much it asks of Flipp in one go, with a pause of over
-a second between requests. A typical week with 30 items is roughly 30 to 60 requests.
 
 ## First things to check in the store
 
@@ -99,43 +129,19 @@ The competitor list in **Settings** is a starting guess. Superstore says the sto
 2. Ask whether the **Flipp app or a Flipp link** is accepted as the ad.
 3. Ask whether they match **multi-buy** (2 for $5) and **per-lb** prices.
 
-## Superstore prices
-
-There are three ways the sheet learns Superstore's price, best first:
-
-1. **Superstore's own flyer** (from Flipp): automatic, for items on sale at Superstore.
-2. **Type it once** in the List's *Superstore $* column. It's remembered for that item.
-3. **Optional automatic lookup** of Superstore shelf prices (Price Match ▸ Set up Superstore price lookup).
-   This is off by default. Superstore has no public API, and its terms of use haven't been reviewed yet.
-
-Without a Superstore price the match is still shown. Only the savings figure is blank.
-
-## If something breaks
-
-The sheet never quietly shows old or wrong prices. When a source fails:
-
-- affected items say **Source down**, with no prices;
-- the Checkout tab says **Don't trust this list**;
-- the **Status** tab says what went wrong, and you get one email per day about it.
-
-Flipp and Superstore can change their websites at any time without warning. If **Check data sources**
-keeps failing, copy what the Status tab says into a new Claude session with this repository and ask for a fix.
-
 ## Cost
 
 - Google Sheets and Apps Script: free.
-- Flipp: free.
 - Recipes use the Claude API, pay-as-you-go: roughly **1 to 3 cents per recipe** (Claude Opus 5.5 at low effort).
   Set a monthly spend limit in the Claude Console if you like.
 
 ## For developers
 
 ```
-npm test          # 19 tests: rules, matching, picking, and full runs against a fake Google Sheets
+npm test          # 23 tests: rules, typed deals, matching, picking, and full runs against a fake Google Sheets
 npm run bundle    # rebuild dist/Code.gs from src/
 ```
 
 Code is plain Apps Script (V8) in `src/`. Rules and parsing are pure functions (`Util`, `Match`, `Picker`,
 `Sources`, `Recipe`). Google-specific parts are `Net`, `Sheet`, `Run` and `Menu`. The Flipp test data in
-`test/fixtures` is hand-made in the shape Flipp's replies are believed to have. Replace it with a real
-reply once *Check data sources* has run. That check also lists the field names Flipp actually sends.
+`test/fixtures` is hand-made in the shape Flipp's replies are believed to have; it is not real Flipp data.
