@@ -25,11 +25,11 @@ page is a free side tool built on the same data.
 
 | | Satiafy | This sheet |
 |---|---|---|
-| Superstore shelf prices | Yes, daily, about 21,700 products | You type it once per item (remembered) |
+| Superstore shelf prices | Yes, daily, about 21,700 products | You type it (the add-on remembers it per item) |
 | Finds matches without you looking | Yes | Only in Automatic mode, which Flipp's terms don't allow |
 | "What's matchable this week" list to browse | Yes, 40 items | No (the Checkout tab links to theirs) |
 | Exact-product matching | By product, across store websites | You confirm brand and size yourself |
-| Setup | None, it's a website | About 15 minutes, once |
+| Setup | None, it's a website | None for the sheet itself. About 10 minutes, once, for the optional add-on |
 
 ## Where Satiafy falls short for what you asked for
 
@@ -51,9 +51,14 @@ page is a free side tool built on the same data.
 
 ## What changed in this sheet because of the comparison
 
+- **No setup needed.** Like a website, the sheet now works the moment it's opened: its own formulas do the
+  rule checking, and the Checkout tab builds itself. The script became an optional add-on.
 - **Search links on every row** (Flipp flyers and Superstore's site), so finding the ad and the shelf price is one tap each.
-- **Typed deals are rule-checked:** store on your list, ad still valid on your shopping day, cheaper than Superstore, 4-unit cap.
-- **Superstore price remembered per item**, so you type it once.
+- **Typed deals are rule-checked:** store on your list, ad still running on your shopping day, cheaper than Superstore, 4-unit cap.
+- **Savings in dollars**, capped at 4 units, with a trip and yearly total (add-on).
+- **Shopping-day check**, including a one-off date for weeks you go on a different day.
+- **Staples with a target price**, shown as "Stock up" on Checkout, with email alerts and a weekly reminder (add-on).
+- **Superstore price remembered per item** (add-on), so you type it once.
 - **Store-decides reminder** on the Checkout tab, and a link to Satiafy's weekly list as a source of ideas.
 - **Flipp's terms were read** (last updated June 13 2023). They forbid scraping and storing its content, so
-  automatic reading is now **off by default**. See README, "Links only or Automatic".
+  automatic reading is **off by default**. See README, "Links only or Automatic".

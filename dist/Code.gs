@@ -565,11 +565,14 @@ var START_LINES = [
   ['Up to 4 of each item. The match is always the store\'s decision.', ''],
   ['First visit: ask customer service which stores they Ad Match, then tick "Confirmed in store" for them on the Settings tab.', ''],
   ['', ''],
+  ['Shopping on a different day this time?', 'h'],
+  ['Settings tab: put the date in "One-off shopping date". The sheet then checks every ad against that day instead.', ''],
+  ['', ''],
   ['Staples tab', 'h'],
   ['Things you always buy. Type a target price, check them each week with Search flyers, and good prices show up on Checkout under "Stock up".', ''],
   ['', ''],
   ['Optional add-on script', 'h'],
-  ['The sheet works without it. The add-on adds: recipes to list, remembering the product and price you chose for each item, email alerts for staples, price history, and a savings tally per trip.', ''],
+  ['The sheet works without it. The add-on adds: recipes to list, remembering the product and price you chose for each item, email alerts for staples, a weekly "new flyers" reminder, price history, and a savings tally per trip.', ''],
   ['Setup takes about 10 minutes and is described in README.md in the Match project.', '']
 ];
 

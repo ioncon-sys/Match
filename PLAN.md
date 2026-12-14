@@ -4,12 +4,21 @@ Goal: Casey and Casey's wife add items to a shared Google Sheet. Before leaving 
 see, for each item, the cheapest price they can get at Real Canadian Superstore (RCSS) with
 an ad match, and a link to the competitor flyer item to show the cashier.
 
-Status (Dec 14 2026, later): **built; default mode changed to "Links only".** Flipp's terms of use
-(read Dec 14, last updated June 13 2023) forbid scraping and storing its content, so the fallback in section 2
-("assisted mode") is now the default: every row gets tap-to-search links, and deals people type are rule-checked.
-The automatic reader described below is still in the code, off, and has never been run against Flipp.
-Superstore's site returned "403 Forbidden" to an automated request, so shelf prices are typed.
-23 tests pass. See README.md for setup and COMPARISON.md for the Satiafy comparison.
+**Where it stands (Dec 14 2026, after the overnight build): built, and the sheet is usable now.**
+The sections below are the original plan, kept for the record. What was actually built differs in three ways:
+
+1. **The sheet does the checking itself.** Its own formulas apply the rules and build the Checkout tab, so it
+   works with nothing installed. The Apps Script is now an optional add-on for the things formulas can't do
+   (remembering products and prices, history, email alerts, trip tally, recipes).
+2. **"Links only" is the default.** Flipp's terms of use (read Dec 14, last updated June 13 2023) forbid scraping
+   and storing its content, so every row gets tap-to-search links and people type the deal they find. The
+   automatic reader described below is still in the code, off, and has never been run against Flipp.
+3. **Superstore prices are typed.** Superstore's site returned "403 Forbidden" to an automated request.
+
+Checked: 33 automated tests pass; the rules in code agree with results recorded from the real sheet on 41 typed
+rows; the code generates exactly the formulas that are in the real sheet. Not yet checked: the add-on running
+inside Google Sheets (it has only run against a stand-in), and anything at the store.
+See README.md for how to use it and COMPARISON.md for the Satiafy comparison.
 
 Decided with Casey on Dec 14: Apps Script inside the sheet; postal code V5M 2E9 (Grandview Hwy store);
 shopping days Mon, Tue, Fri; sheet not shared until built; Claude API key OK for recipes.
