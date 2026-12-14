@@ -34,9 +34,11 @@ var SETTINGS_ROWS = [
   ['Postal code', 'V5M 2E9', 'Flyer searches use this postal code (your Superstore\'s area).'],
   ['Superstore store', '3185 Grandview Hwy, Vancouver', 'For your reference.'],
   ['Shopping days', 'Mon, Tue, Fri', 'Matches that end before your next shopping day get a "Shop early" warning.'],
-  ['Next shopping day', '=NEXT', 'Worked out from Shopping days. Don\'t type here.'],
+  ['One-off shopping date', '', 'Optional. Going on a different day this time? Pick the date here. It is ignored once that day has passed.'],
+  ['Next shopping day', '=NEXT', 'Worked out from Shopping days and the one-off date. Don\'t type here.'],
   ['Flyer lookup', 'Links only', 'Links only: you tap Search flyers and type what you find. Automatic: the add-on script reads Flipp itself, which Flipp\'s terms of use do not allow.'],
   ['Alert emails', '', 'For the add-on script. Comma-separated. Blank = the sheet owner.'],
+  ['Weekly reminder day', 'Thu', 'For the add-on script. On this morning it emails what to look up in the new flyers. Blank = no email.'],
   ['Always have (skipped from recipes)', 'salt, pepper, water, cooking oil, sugar', 'Comma-separated.'],
   ['Add-on script', '', 'Filled in when the add-on script is set up (see the Start here tab).'],
   ['Count multi-buy prices (2 for $5)', 'No', 'Automatic lookup only. Superstore usually won\'t match these.'],
@@ -234,6 +236,10 @@ function layoutOps(tabKey) {
     }) });
     SETTINGS_ROWS.forEach(function (row, i) {
       if (row[0] === 'Next shopping day') add({ op: 'format', row: i + 2, col: 2, rows: 1, cols: 1, numberFormat: 'ddd mmm d', bg: GREY, align: 'left' });
+      if (row[0] === 'One-off shopping date') {
+        add({ op: 'dateRule', row: i + 2, col: 2, rows: 1, cols: 1, help: 'Type a date, like Dec 18.' });
+        add({ op: 'format', row: i + 2, col: 2, rows: 1, cols: 1, numberFormat: 'ddd mmm d', align: 'left' });
+      }
       if (row[0] === 'Flyer lookup') add({ op: 'dropdown', row: i + 2, col: 2, rows: 1, cols: 1, values: ['Links only', 'Automatic'] });
       if (/^Count /.test(String(row[0]))) add({ op: 'dropdown', row: i + 2, col: 2, rows: 1, cols: 1, values: ['Yes', 'No'] });
       if (typeof row[1] === 'number') add({ op: 'format', row: i + 2, col: 2, rows: 1, cols: 1, align: 'left' });

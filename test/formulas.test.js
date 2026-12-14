@@ -51,3 +51,20 @@ test('every formula is balanced and starts with "="', () => {
     assert.strictEqual(inStr, false, 'open quote: ' + f.slice(0, 60));
   });
 });
+
+// The sheet in use was built from this code. If a formula is changed here, the real sheet
+// must be updated too and this fixture re-read from it; until then this test fails.
+test('the code generates exactly the formulas that are in the real Google Sheet', () => {
+  const live = require('./fixtures/live-formulas.json').formulas;
+  const g = load();
+  const built = {};
+  ['list', 'staples', 'checkout', 'settings'].forEach(key => {
+    g.layoutOps(key).filter(o => o.op === 'values').forEach(o => {
+      o.values.forEach((row, i) => row.forEach((v, j) => {
+        if (typeof v === 'string' && v.charAt(0) === '=') built[g.TAB[key] + '!' + g.a1Col(o.col + j) + (o.row + i)] = v;
+      }));
+    });
+  });
+  assert.deepStrictEqual(Object.keys(built).sort(), Object.keys(live).sort());
+  Object.keys(live).forEach(cell => assert.strictEqual(built[cell], live[cell], cell));
+});

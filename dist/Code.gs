@@ -46,8 +46,12 @@ function parseShoppingDays(text) {
   return out.sort();
 }
 
-/** Next shopping day on or after today ('YYYY-MM-DD'); today if no days set. */
-function nextShoppingDay(todayYmd, days) {
+/**
+ * Next shopping day on or after today ('YYYY-MM-DD'); today if no days set.
+ * A one-off date ("we're going Thursday this week") wins until that day has passed.
+ */
+function nextShoppingDay(todayYmd, days, oneOff) {
+  if (oneOff && oneOff >= todayYmd) return oneOff;
   if (!days || !days.length) return todayYmd;
   for (var i = 0; i < 7; i++) {
     var d = addDays(todayYmd, i);
@@ -207,11 +211,17 @@ function fxNorm(x) {
 function fxCol(letter) { return letter + FX_ROWS + ':' + letter; }
 function fxHead(title, body) { return '={"' + title + '";' + body + '}'; }
 
-/** Settings cell: the next shopping day on or after today, from the "Shopping days" setting. */
+/**
+ * Settings cell: the next shopping day on or after today, from the "Shopping days" setting.
+ * A one-off date wins until it has passed.
+ */
 function fxNextShoppingDay() {
-  return '=LET(days,LOWER(' + 'VLOOKUP("Shopping days",$A:$B,2,FALSE)' + '&""),d,SEQUENCE(7,1,TODAY()),' +
+  var look = function (name) { return 'VLOOKUP("' + name + '",$A:$B,2,FALSE)'; };
+  return '=LET(days,LOWER(' + look('Shopping days') + '&""),d,SEQUENCE(7,1,TODAY()),' +
     'n,ARRAYFORMULA(MID("sunmontuewedthufrisat",WEEKDAY(d)*3-2,3)),' +
-    'MIN(IFERROR(FILTER(d,REGEXMATCH(days,"(^|[^a-z])"&n)),TODAY())))';
+    'usual,MIN(IFERROR(FILTER(d,REGEXMATCH(days,"(^|[^a-z])"&n)),TODAY())),' +
+    'one,IFERROR(' + look('One-off shopping date') + ',""),' +
+    'IF(ISNUMBER(one),IF(one>=TODAY(),one,usual),usual))';
 }
 
 /**
@@ -406,11 +416,17 @@ function fxCheckoutSummary() {
   return '=LET(st,' + st + ',n,COUNTIF(st,"Matched")+COUNTIF(st,"Shop early"),' +
     'save,SUMIF(st,"Matched",' + sav + ')+SUMIF(st,"Shop early",' + sav + '),' +
     'todo,COUNTIF(st,"Look up")+COUNTIF(st,"Needs date")+COUNTIF(st,"Pick product"),' +
+    'ended,COUNTIF(st,"Ad ended"),' +
     'IF(n=0,"No price matches yet.","Save $"&TEXT(save,"0.00")&" on "&n&" item"&IF(n=1,"","s")&" with Ad Match.")&' +
-    'IF(todo>0," "&todo&" item"&IF(todo=1,"","s")&" not looked up yet (List tab).",""))';
+    'IF(todo>0," "&todo&" item"&IF(todo=1,"","s")&" not looked up yet (List tab).","")&' +
+    'IF(ended>0," "&ended&" ad"&IF(ended=1," has","s have")&" ended: check this week\'s flyers.",""))';
 }
 
-/** Health line: never let a broken list look fine. Names the cell that was typed over. */
+/**
+ * Health line: never let a broken list look fine. In order: a formula column someone typed
+ * over (names the cell), a data source that is down, Automatic lookup switched on while the
+ * add-on script is not running, then stores not yet confirmed.
+ */
 function fxCheckoutHealth() {
   var c = FX_LIST, sc = FX_STAPLES;
   var bad = function (tab, letters) {
@@ -422,17 +438,24 @@ function fxCheckoutHealth() {
     .concat(bad('Staples', [sc.searchFlyers, sc.status, sc.alert, sc.ends, sc.sv]));
   return '=LET(start,IFERROR(MATCH("Competitor*",Settings!$A:$A,0),0),' +
     'unconf,IF(start=0,0,COUNTIFS(OFFSET(Settings!$B$1,start,0,80,1),"Yes",OFFSET(Settings!$C$1,start,0,80,1),FALSE)),' +
-    'run,IF(REGEXMATCH(IFERROR(' + fxSetting('Add-on script') + '&"",""),"^PROBLEM"),"PROBLEM","OK"),' +
+    'addon,IFERROR(' + fxSetting('Add-on script') + '&"",""),' +
+    'run,IF(REGEXMATCH(addon,"^PROBLEM"),"PROBLEM","OK"),' +
+    'auto,REGEXMATCH(LOWER(IFERROR(' + fxSetting('Flyer lookup') + '&"","")),"^auto"),' +
+    'last,IFERROR(DATEVALUE(REGEXEXTRACT(addon,"\\d{4}-\\d{2}-\\d{2}")),0),' +
     'down,COUNTIF(List!' + fxCol(c.status) + ',"Source down"),' +
     'broken,TEXTJOIN("; ",TRUE,' + cells.join(',') + '),' +
     'IF(broken<>"","⚠ Don\'t trust this list: something was typed over a formula ("&broken&"). Clear that cell and the list repairs itself.",' +
     'IF(OR(run="PROBLEM",down>0),"⚠ Don\'t trust this list: a data source is not working (see the Status tab).",' +
+    'IF(AND(auto,last<TODAY()-2),"⚠ Don\'t trust this list: Flyer lookup is set to Automatic, but the add-on script "&' +
+    'IF(last=0,"has never run","last ran "&TEXT(last,"ddd mmm d"))&". Set Flyer lookup back to Links only (Settings tab), or run the add-on on a computer.",' +
     'IF(unconf>0,unconf&" store"&IF(unconf=1," is","s are")&" on your match list but not confirmed at your Superstore yet (Settings tab).",' +
-    '"Up to date ✓ This list updates by itself."))))';
+    '"Up to date ✓ This list updates by itself.")))))';
 }
 
 function fxCheckoutTripNote() {
-  return '=IF(IFERROR(' + fxSetting('Add-on script') + '&"","")="","This tick-box needs the add-on script (see the Start here tab).","Tick after shopping: saves the trip to the Trips tab and clears bought items.")';
+  return '=IF(IFERROR(' + fxSetting('Add-on script') + '&"","")="","This tick-box needs the add-on script (see the Start here tab).",' +
+    '"Tick after shopping: saves the trip to the Trips tab and clears bought items."&' +
+    'IFERROR(" Saved so far this year: $"&TEXT(INDIRECT("Trips!H1"),"0.00")&".",""))';
 }
 
 /** Fixed top rows of the Checkout tab: [row][col] values/formulas for A1:E5. */
@@ -484,9 +507,11 @@ var SETTINGS_ROWS = [
   ['Postal code', 'V5M 2E9', 'Flyer searches use this postal code (your Superstore\'s area).'],
   ['Superstore store', '3185 Grandview Hwy, Vancouver', 'For your reference.'],
   ['Shopping days', 'Mon, Tue, Fri', 'Matches that end before your next shopping day get a "Shop early" warning.'],
-  ['Next shopping day', '=NEXT', 'Worked out from Shopping days. Don\'t type here.'],
+  ['One-off shopping date', '', 'Optional. Going on a different day this time? Pick the date here. It is ignored once that day has passed.'],
+  ['Next shopping day', '=NEXT', 'Worked out from Shopping days and the one-off date. Don\'t type here.'],
   ['Flyer lookup', 'Links only', 'Links only: you tap Search flyers and type what you find. Automatic: the add-on script reads Flipp itself, which Flipp\'s terms of use do not allow.'],
   ['Alert emails', '', 'For the add-on script. Comma-separated. Blank = the sheet owner.'],
+  ['Weekly reminder day', 'Thu', 'For the add-on script. On this morning it emails what to look up in the new flyers. Blank = no email.'],
   ['Always have (skipped from recipes)', 'salt, pepper, water, cooking oil, sugar', 'Comma-separated.'],
   ['Add-on script', '', 'Filled in when the add-on script is set up (see the Start here tab).'],
   ['Count multi-buy prices (2 for $5)', 'No', 'Automatic lookup only. Superstore usually won\'t match these.'],
@@ -684,6 +709,10 @@ function layoutOps(tabKey) {
     }) });
     SETTINGS_ROWS.forEach(function (row, i) {
       if (row[0] === 'Next shopping day') add({ op: 'format', row: i + 2, col: 2, rows: 1, cols: 1, numberFormat: 'ddd mmm d', bg: GREY, align: 'left' });
+      if (row[0] === 'One-off shopping date') {
+        add({ op: 'dateRule', row: i + 2, col: 2, rows: 1, cols: 1, help: 'Type a date, like Dec 18.' });
+        add({ op: 'format', row: i + 2, col: 2, rows: 1, cols: 1, numberFormat: 'ddd mmm d', align: 'left' });
+      }
       if (row[0] === 'Flyer lookup') add({ op: 'dropdown', row: i + 2, col: 2, rows: 1, cols: 1, values: ['Links only', 'Automatic'] });
       if (/^Count /.test(String(row[0]))) add({ op: 'dropdown', row: i + 2, col: 2, rows: 1, cols: 1, values: ['Yes', 'No'] });
       if (typeof row[1] === 'number') add({ op: 'format', row: i + 2, col: 2, rows: 1, cols: 1, align: 'left' });
@@ -1574,7 +1603,7 @@ function applyCellOp_(ss, sh, o) {
   else if (o.op === 'checkbox') rg.insertCheckboxes();
   else if (o.op === 'dropdown') rg.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(o.values, true).setAllowInvalid(false).build());
   else if (o.op === 'dropdownRange') rg.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInRange(ss.getRange(o.source), true).setAllowInvalid(true).build());
-  else if (o.op === 'dateRule') rg.setDataValidation(SpreadsheetApp.newDataValidation().requireDate().setAllowInvalid(false).setHelpText('The last day of the ad, like Dec 18.').build());
+  else if (o.op === 'dateRule') rg.setDataValidation(SpreadsheetApp.newDataValidation().requireDate().setAllowInvalid(false).setHelpText(o.help || 'The last day of the ad, like Dec 18.').build());
   else if (o.op === 'protect') rg.protect().setDescription(o.note).setWarningOnly(true);
   else if (o.op === 'condText' || o.op === 'condFormula') {
     var b = SpreadsheetApp.newConditionalFormatRule();
@@ -1730,7 +1759,8 @@ function readSettings_() {
     postal: String(s['Postal code'] || 'V5M 2E9'),
     storeId: String(s['Superstore store ID'] || ''),
     shoppingDays: parseShoppingDays(s['Shopping days']),
-    shoppingDaysText: String(s['Shopping days'] || ''),
+    oneOffDay: isDate_(s['One-off shopping date']) ? ymd(s['One-off shopping date']) : '',
+    reminderDays: parseShoppingDays(s['Weekly reminder day']),
     auto: /^auto/i.test(String(s['Flyer lookup'] || '')),
     alertEmails: String(s['Alert emails'] || ''),
     allowMultiBuy: yes(s['Count multi-buy prices (2 for $5)']),
@@ -1800,7 +1830,7 @@ function flushStatus_() {
  * A broken source blanks its prices and says so.
  */
 
-var PROP = { flyerSig: 'FLYER_SIGNATURE', lastFull: 'LAST_FULL_RUN', lastProblemMail: 'LAST_PROBLEM_EMAIL' };
+var PROP = { flyerSig: 'FLYER_SIGNATURE', lastFull: 'LAST_FULL_RUN', lastProblemMail: 'LAST_PROBLEM_EMAIL', lastReminder: 'LAST_FLYER_REMINDER' };
 
 /** Full run (menu "Run now", flyer change, every morning). */
 function runAll(reason) { return withLock_(function () { return run_(reason || 'manual', false); }); }
@@ -1823,7 +1853,7 @@ function run_(reason, onlyNew) {
   var today = ymd(started);
   var ctx = {
     today: today,
-    shopDay: nextShoppingDay(today, settings.shoppingDays),
+    shopDay: nextShoppingDay(today, settings.shoppingDays, settings.oneOffDay),
     competitors: settings.competitors,
     allowMultiBuy: settings.allowMultiBuy,
     allowPerWeight: settings.allowPerWeight
@@ -2381,6 +2411,74 @@ function notifyProblem_(msg) {
   } catch (e) { /* email quota or permission: Status tab still shows it */ }
 }
 
+/* ---------- Weekly "new flyers are out" reminder (Links only) ---------- */
+
+/**
+ * What still needs a look in the flyers: open List items and staples with no live deal.
+ * Returns [{ name, why, url }], one per item.
+ */
+function flyerTodo_(settings, ctx) {
+  var seen = {}, out = [];
+  var consider = function (item, product, res, validRaw) {
+    var key = itemKey(item);
+    if (!key || seen[key]) return;
+    if (res.status !== 'Look up' && res.status !== 'Ad ended' && res.status !== 'Needs date') return;
+    seen[key] = true;
+    var ends = parseTypedDate(validRaw, ctx.today);
+    var name = String(item).trim();
+    var exact = String(product || '').trim();
+    out.push({
+      name: name + (exact && norm(exact) !== key ? ' (' + exact + ')' : ''),
+      why: res.status === 'Ad ended' && ends ? 'last ad ended ' + prettyDay(ends) : 'not looked up yet',
+      url: flippWebSearchUrl((exact || name).split(' · ').join(' '), settings.postal)
+    });
+  };
+  rows_(TAB.list).forEach(function (r) {
+    if (r[L.bought] === true) return;
+    consider(r[L.item], r[L.product], listRowResult({ item: r[L.item], qty: r[L.qty], bought: false, ss: r[L.superstore],
+      best: r[L.best], store: r[L.store], valid: r[L.valid], link: r[L.flyer] }, ctx), r[L.valid]);
+  });
+  rows_(TAB.staples).forEach(function (r) {
+    consider(r[ST.item], r[ST.product], stapleRowResult({ item: r[ST.item], target: r[ST.target], best: r[ST.best],
+      store: r[ST.store], valid: r[ST.valid], link: r[ST.link] }, ctx), r[ST.valid]);
+  });
+  return out;
+}
+
+function escapeHtml_(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * On the "Weekly reminder day" morning: one email listing what to look up, each with its
+ * flyer search link. Nothing to look up, or the setting blank: no email. Returns how many items.
+ */
+function sendFlyerReminder_(settings, today) {
+  if (settings.auto || settings.reminderDays.indexOf(dowOf(today)) < 0) return 0;
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty(PROP.lastReminder) === today) return 0;
+  var ctx = { today: today, shopDay: nextShoppingDay(today, settings.shoppingDays, settings.oneOffDay), competitors: settings.competitors };
+  var todo = flyerTodo_(settings, ctx);
+  if (!todo.length) return 0;
+  props.setProperty(PROP.lastReminder, today);
+  var n = todo.length, things = n + ' thing' + (n === 1 ? '' : 's');
+  var intro = 'New flyers are usually out today. ' + things + ' to look up for your next trip (' + prettyDay(ctx.shopDay) + '):';
+  var outro = 'Found the same brand and size cheaper? Type the price, store and the ad\'s last day on the List or Staples tab:';
+  var text = intro + '\n\n' + todo.map(function (t) { return '- ' + t.name + ' (' + t.why + ')\n  ' + t.url; }).join('\n') +
+    '\n\n' + outro + '\n' + ss_().getUrl() + '\n\nTo stop these emails, clear "Weekly reminder day" on the Settings tab.';
+  var html = '<p>' + escapeHtml_(intro) + '</p><ul>' + todo.map(function (t) {
+    return '<li><a href="' + escapeHtml_(t.url) + '">' + escapeHtml_(t.name) + '</a> <span style="color:#666">(' + escapeHtml_(t.why) + ')</span></li>';
+  }).join('') + '</ul><p>' + escapeHtml_(outro) + ' <a href="' + escapeHtml_(ss_().getUrl()) + '">open the sheet</a>.</p>' +
+    '<p style="color:#666;font-size:12px">To stop these emails, clear "Weekly reminder day" on the Settings tab.</p>';
+  try {
+    MailApp.sendEmail(alertTo_(settings), 'Flyer check: ' + things + ' to look up this week', text, { htmlBody: html });
+    setStatus_('Weekly reminder', true, 'Sent ' + prettyDay(today) + ': ' + things + '.');
+  } catch (e) {
+    setStatus_('Weekly reminder', false, 'Could not send the reminder email: ' + e.message);
+  }
+  return n;
+}
+
 // ===== Menu.js =====
 
 /**
@@ -2436,8 +2534,13 @@ function dailyCheck() {
   var settings = readSettings_();
   var props = PropertiesService.getScriptProperties();
   var today = ymd(new Date());
-  var isShopDay = settings.shoppingDays.indexOf(dowOf(today)) >= 0;
-  if (!settings.auto) { runAll('daily tidy-up'); return; }
+  var isShopDay = settings.shoppingDays.indexOf(dowOf(today)) >= 0 || settings.oneOffDay === today;
+  if (!settings.auto) {
+    runAll('daily tidy-up');
+    sendFlyerReminder_(settings, today);
+    flushStatus_();
+    return;
+  }
   var lastFull = Number(props.getProperty(PROP.lastFull) || 0);
   var weekOld = Date.now() - lastFull > 6.5 * 86400000;
   var changed = false;

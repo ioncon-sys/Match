@@ -249,6 +249,58 @@ test('record trip: tallies savings, removes bought rows, keeps the List the same
   assert.match(g.recordTrip_(), /Tick "Bought"/);
 });
 
+test('one-off shopping date overrides the usual days until it has passed', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  // Usual days say "today", so an ad ending tomorrow is fine...
+  typeRow(env, 'List', g.L, 2, { item: 'flour', superstore: 15.49, best: 12.49, store: 'Walmart', valid: dateCell(env, 1) });
+  assert.strictEqual(listCell(env, 2, 'status'), 'Matched');
+  // ...but this time the trip is in 3 days: the ad will be over by then.
+  setSetting(env, 'One-off shopping date', dateCell(env, 3));
+  assert.strictEqual(listCell(env, 2, 'status'), 'Shop early');
+  assert.strictEqual(g.readSettings_().oneOffDay, todayPlus(3));
+  // A one-off date in the past is ignored.
+  setSetting(env, 'One-off shopping date', dateCell(env, -1));
+  assert.strictEqual(listCell(env, 2, 'status'), 'Matched');
+  const s = g.readSettings_();
+  assert.strictEqual(g.nextShoppingDay(todayPlus(0), s.shoppingDays, s.oneOffDay), todayPlus(0));
+});
+
+test('weekly reminder: one email on the reminder morning listing what to look up, with search links', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  typeRow(env, 'List', g.L, 2, { item: 'flour', product: 'Robin Hood AP Flour 10 kg' });                                   // never looked up
+  typeRow(env, 'List', g.L, 3, { item: 'rice', best: 12.29, store: 'Walmart', valid: dateCell(env, -1) });                 // ad ended
+  typeRow(env, 'List', g.L, 4, { item: 'eggs', best: 3.99, store: 'Walmart', valid: dateCell(env, 3) });                   // live deal: not listed
+  typeRow(env, 'List', g.L, 5, { item: 'milk', bought: true });                                                            // bought: not listed
+  typeRow(env, 'Staples', g.ST, 2, { item: 'Coffee & tea' });                                                              // staple with no deal
+  typeRow(env, 'Staples', g.ST, 3, { item: 'Flour' });                                                                     // same item as the List: once
+
+  setSetting(env, 'Weekly reminder day', dayName(1));
+  g.dailyCheck();
+  assert.strictEqual(env.mails.length, 0, 'not the reminder day');
+
+  setSetting(env, 'Weekly reminder day', dayName(0));
+  g.dailyCheck();
+  assert.strictEqual(env.mails.length, 1);
+  const m = env.mails[0];
+  assert.strictEqual(m.subject, 'Flyer check: 3 things to look up this week');
+  assert.match(m.body, /- flour \(Robin Hood AP Flour 10 kg\) \(not looked up yet\)\n  https:\/\/flipp\.com\/search\/Robin%20Hood%20AP%20Flour%2010%20kg\?postal_code=V5M2E9/);
+  assert.match(m.body, /- rice \(last ad ended \w{3} \w{3} \d+\)/);
+  assert.match(m.body, /- Coffee & tea \(not looked up yet\)\n  https:\/\/flipp\.com\/search\/Coffee%20%26%20tea/);
+  assert.ok(!/eggs|milk/.test(m.body));
+  assert.match(m.html, /<a href="https:\/\/flipp\.com\/search\/Coffee%20%26%20tea\?postal_code=V5M2E9">Coffee &amp; tea<\/a>/);
+  g.dailyCheck();
+  assert.strictEqual(env.mails.length, 1, 'once a day at most');
+
+  // Blank setting: no reminder at all.
+  delete env.props.LAST_FLYER_REMINDER;
+  setSetting(env, 'Weekly reminder day', '');
+  g.dailyCheck();
+  assert.strictEqual(env.mails.length, 1);
+  assert.strictEqual(env.fetches.length, 0);
+});
+
 /* ---------- Recipes ---------- */
 
 test('recipe import adds new ingredients to the first empty rows, skips pantry and duplicates', () => {

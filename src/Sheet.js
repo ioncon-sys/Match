@@ -22,7 +22,7 @@ function applyCellOp_(ss, sh, o) {
   else if (o.op === 'checkbox') rg.insertCheckboxes();
   else if (o.op === 'dropdown') rg.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(o.values, true).setAllowInvalid(false).build());
   else if (o.op === 'dropdownRange') rg.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInRange(ss.getRange(o.source), true).setAllowInvalid(true).build());
-  else if (o.op === 'dateRule') rg.setDataValidation(SpreadsheetApp.newDataValidation().requireDate().setAllowInvalid(false).setHelpText('The last day of the ad, like Dec 18.').build());
+  else if (o.op === 'dateRule') rg.setDataValidation(SpreadsheetApp.newDataValidation().requireDate().setAllowInvalid(false).setHelpText(o.help || 'The last day of the ad, like Dec 18.').build());
   else if (o.op === 'protect') rg.protect().setDescription(o.note).setWarningOnly(true);
   else if (o.op === 'condText' || o.op === 'condFormula') {
     var b = SpreadsheetApp.newConditionalFormatRule();
@@ -178,7 +178,8 @@ function readSettings_() {
     postal: String(s['Postal code'] || 'V5M 2E9'),
     storeId: String(s['Superstore store ID'] || ''),
     shoppingDays: parseShoppingDays(s['Shopping days']),
-    shoppingDaysText: String(s['Shopping days'] || ''),
+    oneOffDay: isDate_(s['One-off shopping date']) ? ymd(s['One-off shopping date']) : '',
+    reminderDays: parseShoppingDays(s['Weekly reminder day']),
     auto: /^auto/i.test(String(s['Flyer lookup'] || '')),
     alertEmails: String(s['Alert emails'] || ''),
     allowMultiBuy: yes(s['Count multi-buy prices (2 for $5)']),

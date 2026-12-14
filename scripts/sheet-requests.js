@@ -58,7 +58,7 @@ function requestsFor(tabKey, index) {
     } else if (o.op === 'dropdownRange') {
       out.push({ setDataValidation: { range: grid(sheetId, o), rule: { condition: { type: 'ONE_OF_RANGE', values: [{ userEnteredValue: '=' + o.source }] }, strict: false, showCustomUi: true } } });
     } else if (o.op === 'dateRule') {
-      out.push({ setDataValidation: { range: grid(sheetId, o), rule: { condition: { type: 'DATE_IS_VALID' }, strict: true, showCustomUi: true, inputMessage: 'The last day of the ad, like Dec 18.' } } });
+      out.push({ setDataValidation: { range: grid(sheetId, o), rule: { condition: { type: 'DATE_IS_VALID' }, strict: true, showCustomUi: true, inputMessage: o.help || 'The last day of the ad, like Dec 18.' } } });
     } else if (o.op === 'hideCols') {
       out.push({ updateDimensionProperties: { range: { sheetId, dimension: 'COLUMNS', startIndex: o.col - 1, endIndex: o.col - 1 + o.cols }, properties: { hiddenByUser: true }, fields: 'hiddenByUser' } });
     } else if (o.op === 'protect') {

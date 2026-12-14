@@ -10,7 +10,7 @@
  * A broken source blanks its prices and says so.
  */
 
-var PROP = { flyerSig: 'FLYER_SIGNATURE', lastFull: 'LAST_FULL_RUN', lastProblemMail: 'LAST_PROBLEM_EMAIL' };
+var PROP = { flyerSig: 'FLYER_SIGNATURE', lastFull: 'LAST_FULL_RUN', lastProblemMail: 'LAST_PROBLEM_EMAIL', lastReminder: 'LAST_FLYER_REMINDER' };
 
 /** Full run (menu "Run now", flyer change, every morning). */
 function runAll(reason) { return withLock_(function () { return run_(reason || 'manual', false); }); }
@@ -33,7 +33,7 @@ function run_(reason, onlyNew) {
   var today = ymd(started);
   var ctx = {
     today: today,
-    shopDay: nextShoppingDay(today, settings.shoppingDays),
+    shopDay: nextShoppingDay(today, settings.shoppingDays, settings.oneOffDay),
     competitors: settings.competitors,
     allowMultiBuy: settings.allowMultiBuy,
     allowPerWeight: settings.allowPerWeight
@@ -589,4 +589,72 @@ function notifyProblem_(msg) {
       '\n\nAffected items say "Source down" and show no prices, so nothing wrong is shown.\n' +
       'Open the Status tab for details: ' + ss_().getUrl());
   } catch (e) { /* email quota or permission: Status tab still shows it */ }
+}
+
+/* ---------- Weekly "new flyers are out" reminder (Links only) ---------- */
+
+/**
+ * What still needs a look in the flyers: open List items and staples with no live deal.
+ * Returns [{ name, why, url }], one per item.
+ */
+function flyerTodo_(settings, ctx) {
+  var seen = {}, out = [];
+  var consider = function (item, product, res, validRaw) {
+    var key = itemKey(item);
+    if (!key || seen[key]) return;
+    if (res.status !== 'Look up' && res.status !== 'Ad ended' && res.status !== 'Needs date') return;
+    seen[key] = true;
+    var ends = parseTypedDate(validRaw, ctx.today);
+    var name = String(item).trim();
+    var exact = String(product || '').trim();
+    out.push({
+      name: name + (exact && norm(exact) !== key ? ' (' + exact + ')' : ''),
+      why: res.status === 'Ad ended' && ends ? 'last ad ended ' + prettyDay(ends) : 'not looked up yet',
+      url: flippWebSearchUrl((exact || name).split(' · ').join(' '), settings.postal)
+    });
+  };
+  rows_(TAB.list).forEach(function (r) {
+    if (r[L.bought] === true) return;
+    consider(r[L.item], r[L.product], listRowResult({ item: r[L.item], qty: r[L.qty], bought: false, ss: r[L.superstore],
+      best: r[L.best], store: r[L.store], valid: r[L.valid], link: r[L.flyer] }, ctx), r[L.valid]);
+  });
+  rows_(TAB.staples).forEach(function (r) {
+    consider(r[ST.item], r[ST.product], stapleRowResult({ item: r[ST.item], target: r[ST.target], best: r[ST.best],
+      store: r[ST.store], valid: r[ST.valid], link: r[ST.link] }, ctx), r[ST.valid]);
+  });
+  return out;
+}
+
+function escapeHtml_(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * On the "Weekly reminder day" morning: one email listing what to look up, each with its
+ * flyer search link. Nothing to look up, or the setting blank: no email. Returns how many items.
+ */
+function sendFlyerReminder_(settings, today) {
+  if (settings.auto || settings.reminderDays.indexOf(dowOf(today)) < 0) return 0;
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty(PROP.lastReminder) === today) return 0;
+  var ctx = { today: today, shopDay: nextShoppingDay(today, settings.shoppingDays, settings.oneOffDay), competitors: settings.competitors };
+  var todo = flyerTodo_(settings, ctx);
+  if (!todo.length) return 0;
+  props.setProperty(PROP.lastReminder, today);
+  var n = todo.length, things = n + ' thing' + (n === 1 ? '' : 's');
+  var intro = 'New flyers are usually out today. ' + things + ' to look up for your next trip (' + prettyDay(ctx.shopDay) + '):';
+  var outro = 'Found the same brand and size cheaper? Type the price, store and the ad\'s last day on the List or Staples tab:';
+  var text = intro + '\n\n' + todo.map(function (t) { return '- ' + t.name + ' (' + t.why + ')\n  ' + t.url; }).join('\n') +
+    '\n\n' + outro + '\n' + ss_().getUrl() + '\n\nTo stop these emails, clear "Weekly reminder day" on the Settings tab.';
+  var html = '<p>' + escapeHtml_(intro) + '</p><ul>' + todo.map(function (t) {
+    return '<li><a href="' + escapeHtml_(t.url) + '">' + escapeHtml_(t.name) + '</a> <span style="color:#666">(' + escapeHtml_(t.why) + ')</span></li>';
+  }).join('') + '</ul><p>' + escapeHtml_(outro) + ' <a href="' + escapeHtml_(ss_().getUrl()) + '">open the sheet</a>.</p>' +
+    '<p style="color:#666;font-size:12px">To stop these emails, clear "Weekly reminder day" on the Settings tab.</p>';
+  try {
+    MailApp.sendEmail(alertTo_(settings), 'Flyer check: ' + things + ' to look up this week', text, { htmlBody: html });
+    setStatus_('Weekly reminder', true, 'Sent ' + prettyDay(today) + ': ' + things + '.');
+  } catch (e) {
+    setStatus_('Weekly reminder', false, 'Could not send the reminder email: ' + e.message);
+  }
+  return n;
 }

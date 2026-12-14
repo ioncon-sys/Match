@@ -51,8 +51,13 @@ function dailyCheck() {
   var settings = readSettings_();
   var props = PropertiesService.getScriptProperties();
   var today = ymd(new Date());
-  var isShopDay = settings.shoppingDays.indexOf(dowOf(today)) >= 0;
-  if (!settings.auto) { runAll('daily tidy-up'); return; }
+  var isShopDay = settings.shoppingDays.indexOf(dowOf(today)) >= 0 || settings.oneOffDay === today;
+  if (!settings.auto) {
+    runAll('daily tidy-up');
+    sendFlyerReminder_(settings, today);
+    flushStatus_();
+    return;
+  }
   var lastFull = Number(props.getProperty(PROP.lastFull) || 0);
   var weekOld = Date.now() - lastFull > 6.5 * 86400000;
   var changed = false;

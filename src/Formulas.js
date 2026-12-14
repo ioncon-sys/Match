@@ -21,11 +21,17 @@ function fxNorm(x) {
 function fxCol(letter) { return letter + FX_ROWS + ':' + letter; }
 function fxHead(title, body) { return '={"' + title + '";' + body + '}'; }
 
-/** Settings cell: the next shopping day on or after today, from the "Shopping days" setting. */
+/**
+ * Settings cell: the next shopping day on or after today, from the "Shopping days" setting.
+ * A one-off date wins until it has passed.
+ */
 function fxNextShoppingDay() {
-  return '=LET(days,LOWER(' + 'VLOOKUP("Shopping days",$A:$B,2,FALSE)' + '&""),d,SEQUENCE(7,1,TODAY()),' +
+  var look = function (name) { return 'VLOOKUP("' + name + '",$A:$B,2,FALSE)'; };
+  return '=LET(days,LOWER(' + look('Shopping days') + '&""),d,SEQUENCE(7,1,TODAY()),' +
     'n,ARRAYFORMULA(MID("sunmontuewedthufrisat",WEEKDAY(d)*3-2,3)),' +
-    'MIN(IFERROR(FILTER(d,REGEXMATCH(days,"(^|[^a-z])"&n)),TODAY())))';
+    'usual,MIN(IFERROR(FILTER(d,REGEXMATCH(days,"(^|[^a-z])"&n)),TODAY())),' +
+    'one,IFERROR(' + look('One-off shopping date') + ',""),' +
+    'IF(ISNUMBER(one),IF(one>=TODAY(),one,usual),usual))';
 }
 
 /**
@@ -220,11 +226,17 @@ function fxCheckoutSummary() {
   return '=LET(st,' + st + ',n,COUNTIF(st,"Matched")+COUNTIF(st,"Shop early"),' +
     'save,SUMIF(st,"Matched",' + sav + ')+SUMIF(st,"Shop early",' + sav + '),' +
     'todo,COUNTIF(st,"Look up")+COUNTIF(st,"Needs date")+COUNTIF(st,"Pick product"),' +
+    'ended,COUNTIF(st,"Ad ended"),' +
     'IF(n=0,"No price matches yet.","Save $"&TEXT(save,"0.00")&" on "&n&" item"&IF(n=1,"","s")&" with Ad Match.")&' +
-    'IF(todo>0," "&todo&" item"&IF(todo=1,"","s")&" not looked up yet (List tab).",""))';
+    'IF(todo>0," "&todo&" item"&IF(todo=1,"","s")&" not looked up yet (List tab).","")&' +
+    'IF(ended>0," "&ended&" ad"&IF(ended=1," has","s have")&" ended: check this week\'s flyers.",""))';
 }
 
-/** Health line: never let a broken list look fine. Names the cell that was typed over. */
+/**
+ * Health line: never let a broken list look fine. In order: a formula column someone typed
+ * over (names the cell), a data source that is down, Automatic lookup switched on while the
+ * add-on script is not running, then stores not yet confirmed.
+ */
 function fxCheckoutHealth() {
   var c = FX_LIST, sc = FX_STAPLES;
   var bad = function (tab, letters) {
@@ -236,17 +248,24 @@ function fxCheckoutHealth() {
     .concat(bad('Staples', [sc.searchFlyers, sc.status, sc.alert, sc.ends, sc.sv]));
   return '=LET(start,IFERROR(MATCH("Competitor*",Settings!$A:$A,0),0),' +
     'unconf,IF(start=0,0,COUNTIFS(OFFSET(Settings!$B$1,start,0,80,1),"Yes",OFFSET(Settings!$C$1,start,0,80,1),FALSE)),' +
-    'run,IF(REGEXMATCH(IFERROR(' + fxSetting('Add-on script') + '&"",""),"^PROBLEM"),"PROBLEM","OK"),' +
+    'addon,IFERROR(' + fxSetting('Add-on script') + '&"",""),' +
+    'run,IF(REGEXMATCH(addon,"^PROBLEM"),"PROBLEM","OK"),' +
+    'auto,REGEXMATCH(LOWER(IFERROR(' + fxSetting('Flyer lookup') + '&"","")),"^auto"),' +
+    'last,IFERROR(DATEVALUE(REGEXEXTRACT(addon,"\\d{4}-\\d{2}-\\d{2}")),0),' +
     'down,COUNTIF(List!' + fxCol(c.status) + ',"Source down"),' +
     'broken,TEXTJOIN("; ",TRUE,' + cells.join(',') + '),' +
     'IF(broken<>"","⚠ Don\'t trust this list: something was typed over a formula ("&broken&"). Clear that cell and the list repairs itself.",' +
     'IF(OR(run="PROBLEM",down>0),"⚠ Don\'t trust this list: a data source is not working (see the Status tab).",' +
+    'IF(AND(auto,last<TODAY()-2),"⚠ Don\'t trust this list: Flyer lookup is set to Automatic, but the add-on script "&' +
+    'IF(last=0,"has never run","last ran "&TEXT(last,"ddd mmm d"))&". Set Flyer lookup back to Links only (Settings tab), or run the add-on on a computer.",' +
     'IF(unconf>0,unconf&" store"&IF(unconf=1," is","s are")&" on your match list but not confirmed at your Superstore yet (Settings tab).",' +
-    '"Up to date ✓ This list updates by itself."))))';
+    '"Up to date ✓ This list updates by itself.")))))';
 }
 
 function fxCheckoutTripNote() {
-  return '=IF(IFERROR(' + fxSetting('Add-on script') + '&"","")="","This tick-box needs the add-on script (see the Start here tab).","Tick after shopping: saves the trip to the Trips tab and clears bought items.")';
+  return '=IF(IFERROR(' + fxSetting('Add-on script') + '&"","")="","This tick-box needs the add-on script (see the Start here tab).",' +
+    '"Tick after shopping: saves the trip to the Trips tab and clears bought items."&' +
+    'IFERROR(" Saved so far this year: $"&TEXT(INDIRECT("Trips!H1"),"0.00")&".",""))';
 }
 
 /** Fixed top rows of the Checkout tab: [row][col] values/formulas for A1:E5. */

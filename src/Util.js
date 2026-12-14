@@ -39,8 +39,12 @@ function parseShoppingDays(text) {
   return out.sort();
 }
 
-/** Next shopping day on or after today ('YYYY-MM-DD'); today if no days set. */
-function nextShoppingDay(todayYmd, days) {
+/**
+ * Next shopping day on or after today ('YYYY-MM-DD'); today if no days set.
+ * A one-off date ("we're going Thursday this week") wins until that day has passed.
+ */
+function nextShoppingDay(todayYmd, days, oneOff) {
+  if (oneOff && oneOff >= todayYmd) return oneOff;
   if (!days || !days.length) return todayYmd;
   for (var i = 0; i < 7; i++) {
     var d = addDays(todayYmd, i);

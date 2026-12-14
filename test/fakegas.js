@@ -137,7 +137,7 @@ class Spreadsheet {
     try {
       const s = g.readSettings_();
       const today = g.ymd(new Date());
-      const ctx = { today, shopDay: g.nextShoppingDay(today, s.shoppingDays), competitors: s.competitors };
+      const ctx = { today, shopDay: g.nextShoppingDay(today, s.shoppingDays, s.oneOffDay), competitors: s.competitors };
       const day = ymdStr => (ymdStr ? new this.DateClass(ymdStr + 'T12:00:00-08:00') : '');
       const fill = (sh, formulas, rowFn) => {
         const cols = {};
@@ -229,7 +229,7 @@ function makeEnv(fetchHandler) {
         : new Intl.DateTimeFormat('en-CA', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(d)
     },
     UrlFetchApp: { fetch: (url, params) => { fetches.push({ url, params }); return fetchHandler(url, params); } },
-    MailApp: { sendEmail: (to, subject, body) => mails.push({ to, subject, body }) },
+    MailApp: { sendEmail: (to, subject, body, opts) => mails.push({ to, subject, body, html: (opts && opts.htmlBody) || '' }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
     ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger: (t) => { triggers.splice(triggers.indexOf(t), 1); }, newTrigger: trigger }
   };
