@@ -1,0 +1,16 @@
+{
+  "_note": "Hand-made sample in the shape Flipp's search reply is believed to have. Replace with a real saved reply after the first 'Check data sources' run.",
+  "items": [
+    {"id": 1001, "flyer_item_id": 1001, "flyer_id": 501, "merchant_name": "Walmart", "name": "Robin Hood All Purpose Flour, 10 kg", "current_price": 13.97, "pre_price_text": "", "post_price_text": "", "sale_story": "Rollback", "valid_from": "2026-12-11T00:00:00-07:00", "valid_to": "2026-12-17T23:59:59-07:00"},
+    {"id": 1002, "flyer_item_id": 1002, "flyer_id": 502, "merchant_name": "Save-On-Foods", "name": "Robin Hood Flour 10 kg", "current_price": 12.99, "pre_price_text": "", "post_price_text": "", "sale_story": "More Rewards Members Price", "valid_from": "2026-12-11T00:00:00-07:00", "valid_to": "2026-12-17T23:59:59-07:00"},
+    {"id": 1003, "flyer_id": 503, "merchant_name": "Safeway", "name": "Robin Hood Flour 10 kg", "current_price": 5.00, "pre_price_text": "2 for", "post_price_text": "", "sale_story": "", "valid_from": "2026-12-11T00:00:00-07:00", "valid_to": "2026-12-17T23:59:59-07:00"},
+    {"id": 1004, "flyer_id": 504, "merchant_name": "T&T Supermarket", "name": "Robin Hood All Purpose Flour 2.5 kg", "current_price": 4.99, "pre_price_text": "", "post_price_text": "", "sale_story": "", "valid_from": "2026-12-12T00:00:00-07:00", "valid_to": "2026-12-18T23:59:59-07:00"},
+    {"id": 1005, "flyer_id": 505, "merchant_name": "Buy-Low Foods", "name": "Robin Hood Flour", "description": "10 kg", "current_price": 12.49, "pre_price_text": "", "post_price_text": "", "sale_story": "", "valid_from": "2026-12-10T00:00:00-07:00", "valid_to": "2026-12-15T23:59:59-07:00"},
+    {"id": 1006, "flyer_id": 506, "merchant_name": "Real Canadian Superstore", "name": "Robin Hood Flour 10 kg", "current_price": 13.50, "pre_price_text": "", "post_price_text": "", "sale_story": "", "valid_from": "2026-12-11T00:00:00-07:00", "valid_to": "2026-12-17T23:59:59-07:00"},
+    {"id": 1007, "flyer_id": 507, "merchant_name": "Costco", "name": "Robin Hood Flour 10 kg", "current_price": 11.99, "valid_from": "2026-12-08T00:00:00-07:00", "valid_to": "2026-12-21T23:59:59-07:00"},
+    {"id": 1008, "flyer_id": 501, "merchant_name": "Walmart", "name": "Great Value All Purpose Flour, 10 kg", "current_price": 10.97, "valid_from": "2026-12-11T00:00:00-07:00", "valid_to": "2026-12-17T23:59:59-07:00"}
+  ],
+  "ecom_items": [
+    {"id": 9001, "merchant_name": "Walmart", "name": "Robin Hood Flour 10 kg", "current_price": 9.99}
+  ]
+}

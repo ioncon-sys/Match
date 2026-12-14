@@ -1,0 +1,9 @@
+{
+  "name": "grocery-price-match",
+  "private": true,
+  "description": "Google Sheet + Apps Script that finds Superstore Ad Match prices from local flyers.",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "bundle": "node scripts/bundle.js"
+  }
+}

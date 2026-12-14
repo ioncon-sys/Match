@@ -4,7 +4,12 @@ Goal: Casey and Casey's wife add items to a shared Google Sheet. Before leaving 
 see, for each item, the cheapest price they can get at Real Canadian Superstore (RCSS) with
 an ad match, and a link to the competitor flyer item to show the cashier.
 
-Status: **plan only, waiting for Casey's OK.** No app code yet.
+Status (Dec 14 2026): **built, not yet run against the live sites.** All 7 features are in `src/`
+and pass 19 tests against a fake Google Sheet. Next: paste into the sheet, run *Check data sources*.
+See README.md for setup.
+
+Decided with Casey on Dec 14: Apps Script inside the sheet; postal code V5M 2E9 (Grandview Hwy store);
+shopping days Mon, Tue, Fri; sheet not shared until built; Claude API key OK for recipes.
 
 ---
 
@@ -145,7 +150,7 @@ postal code. If any changed, it does a full refresh. Plus **Run now** from the s
 | 3 | Checkout, shopping-day flag, staples watch + email alert. | You use it for one real trip. |
 | 4 | History, smarter picks, savings tally, recipe import. | |
 
-## 10. Decisions needed from Casey
+## 10. Decisions (answered Dec 14, see top)
 
 1. OK to run it as Apps Script inside the sheet? (recommended)
 2. Postal code (first 3 characters are enough) and which RCSS location.
