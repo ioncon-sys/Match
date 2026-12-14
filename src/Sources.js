@@ -48,13 +48,13 @@ function parseFlippSearch(json, linkTemplate) {
     items.push({
       id: String(id),
       flyerId: r.flyer_id ? String(r.flyer_id) : '',
-      store: String(store),
-      name: String(r.name),
-      description: String(r.description || ''),
+      store: cellText(store),
+      name: cellText(r.name),
+      description: cellText(r.description),
       price: num(r.current_price),
-      preText: String(r.pre_price_text || ''),
-      postText: String(r.post_price_text || ''),
-      saleStory: String(r.sale_story || ''),
+      preText: cellText(r.pre_price_text),
+      postText: cellText(r.post_price_text),
+      saleStory: cellText(r.sale_story),
       validFrom: ymd(r.valid_from || r.valid_to),
       validTo: ymd(r.valid_to),
       url: tpl.replace('{id}', encodeURIComponent(String(id))),
@@ -67,8 +67,8 @@ function parseFlippSearch(json, linkTemplate) {
   // Online-only listings come back separately; keep them only so they can be shown as rejected.
   (Array.isArray(json.ecom_items) ? json.ecom_items : []).forEach(function (r) {
     if (!r.name || !(r.merchant_name || r.merchant)) return;
-    items.push({ id: String(r.id || r.global_id || ''), flyerId: '', store: String(r.merchant_name || r.merchant),
-      name: String(r.name), description: String(r.description || ''), price: num(r.current_price),
+    items.push({ id: String(r.id || r.global_id || ''), flyerId: '', store: cellText(r.merchant_name || r.merchant),
+      name: cellText(r.name), description: cellText(r.description), price: num(r.current_price),
       preText: '', postText: '', saleStory: '', validFrom: '', validTo: '', url: '', online: true });
   });
   return items;
@@ -84,7 +84,7 @@ function parseFlippFlyers(json) {
     var c = Array.isArray(cats) ? cats.join(',') : String(cats);
     return !c || /grocer/i.test(c);
   }).map(function (f) {
-    return { id: String(f.id), store: String(f.merchant || f.merchant_name || ''),
+    return { id: String(f.id), store: cellText(f.merchant || f.merchant_name),
       validFrom: ymd(f.valid_from), validTo: ymd(f.valid_to) };
   });
   if (!flyers.length) throw new SourceError('Flipp', 'no grocery flyers found for this postal code');
@@ -127,13 +127,13 @@ function parseSuperstoreSearch(json) {
     var priceObj = (r.prices && r.prices.price) || r.price || {};
     var price = typeof priceObj === 'number' ? priceObj : num(priceObj.value);
     var unit = (priceObj && priceObj.unit) || '';
-    var sizeText = String(r.packageSize || r.size || '');
+    var sizeText = cellText(r.packageSize || r.size);
     var sizes = parseSizes(sizeText + ' ' + name).filter(function (s) { return s.min === s.max; });
     var link = r.link || r.url || '';
     if (link && link.charAt(0) === '/') link = 'https://www.realcanadiansuperstore.ca' + link;
     out.push({
-      name: String(name),
-      brand: String(r.brand || ''),
+      name: cellText(name),
+      brand: cellText(r.brand),
       sizeText: sizeText || (sizes[0] ? formatSize(sizes[0]) : ''),
       size: sizes[0] || null,
       code: String(r.code || r.productId || r.id || ''),

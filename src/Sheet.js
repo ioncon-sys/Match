@@ -102,35 +102,88 @@ function addRows_(tabKey, n) {
     copy.row = first; copy.rows = n;
     applyCellOp_(ss_(), sh, copy);
   });
-  // The colour rules were made for the old row range; remake them to cover the new rows too.
-  var rules = [];
-  layoutOps(tabKey).forEach(function (o) {
-    if (o.op !== 'condText' && o.op !== 'condFormula') return;
-    var copy = {};
-    Object.keys(o).forEach(function (k) { copy[k] = o[k]; });
-    if (o.row === 2) copy.rows = sh.getMaxRows() - 1;
-    var rule = applyCellOp_(ss_(), sh, copy);
-    if (rule) rules.unshift(rule);
+  // Colour rules that reached the old last row are stretched over the new rows.
+  // Rules are kept as they are otherwise, including any a person added by hand.
+  var oldLast = first - 1, last = sh.getMaxRows(), touched = false;
+  var rules = sh.getConditionalFormatRules().map(function (rule) {
+    var grew = false;
+    var ranges = rule.getRanges().map(function (rg) {
+      if (rg.getLastRow() !== oldLast) return rg;
+      grew = true;
+      return sh.getRange(rg.getRow(), rg.getColumn(), last - rg.getRow() + 1, rg.getNumColumns());
+    });
+    if (!grew) return rule;
+    touched = true;
+    return rule.copy().setRanges(ranges).build();
   });
-  if (rules.length) sh.setConditionalFormatRules(rules);
+  if (touched) sh.setConditionalFormatRules(rules);
 }
 
-/** First row (from row 2) with nothing in column A. Adds rows if the tab is full. */
-function firstEmptyRow_(tabKey) {
-  var sh = sheet_(TAB[tabKey]);
-  var n = sh.getMaxRows() - 1;
-  var vals = n > 0 ? sh.getRange(2, 1, n, 1).getValues() : [];
-  for (var i = 0; i < vals.length; i++) if (!String(vals[i][0]).trim()) return i + 2;
-  addRows_(tabKey, 50);
-  return vals.length + 2;
+/** Columns people type in, per tab. A row is free only when all of these are blank. */
+function typedCols_(tabKey) {
+  return tabKey === 'list' ? [L.item, L.product, L.superstore, L.best, L.store, L.valid, L.flyer]
+    : [ST.item, ST.target, ST.product, ST.best, ST.store, ST.valid, ST.link];
+}
+
+/**
+ * The first `count` free rows on the List or Staples tab (adds rows if the tab is full).
+ * A row whose name was cleared but which still holds a price or a deal is not free:
+ * a new item put there would inherit the old item's numbers.
+ */
+function emptyRows_(tabKey, count) {
+  var sh = sheet_(TAB[tabKey]), cols = typedCols_(tabKey);
+  var find = function () {
+    var n = sh.getMaxRows() - 1, out = [];
+    var vals = n > 0 ? sh.getRange(2, 1, n, Math.max.apply(null, cols) + 1).getValues() : [];
+    for (var i = 0; i < vals.length && out.length < count; i++) {
+      if (cols.every(function (c) { return String(vals[i][c]).trim() === ''; })) out.push(i + 2);
+    }
+    return out;
+  };
+  var rows = find();
+  if (rows.length < count) { addRows_(tabKey, Math.max(50, count - rows.length)); rows = find(); }
+  return rows;
+}
+
+/** Make sure a tab has at least `lastRow` rows before writing down to it. */
+function ensureRows_(sh, lastRow) {
+  var short = lastRow - sh.getMaxRows();
+  if (short > 0) sh.insertRowsAfter(sh.getMaxRows(), short);
+}
+
+/**
+ * Are the List and Staples columns still where the add-on expects them? The add-on writes
+ * by column position, so after a column is added, deleted or moved it must not write at all.
+ * Returns '' when all is well, else a sentence saying what is wrong.
+ */
+function layoutProblem_() {
+  var check = function (tabName, headers) {
+    var sh = ss_().getSheetByName(tabName);
+    if (!sh) return '';
+    if (sh.getMaxColumns() < headers.length) return 'The ' + tabName + ' tab is missing columns (it should end with "' + headers[headers.length - 1] + '").';
+    // A known heading sitting in the wrong column means columns were added, deleted or moved.
+    // (A heading that was typed over or shows an error is a different thing, and is repaired.)
+    var shown = sh.getRange(1, 1, 1, sh.getMaxColumns()).getDisplayValues()[0];
+    for (var j = 0; j < shown.length; j++) {
+      var at = headers.indexOf(String(shown[j]).trim());
+      if (at >= 0 && at !== j) {
+        return 'The ' + tabName + ' tab\'s columns have moved: "' + headers[at] + '" should be in column ' + a1Col(at + 1) +
+          ' but is in column ' + a1Col(j + 1) + '.';
+      }
+    }
+    return '';
+  };
+  var msg = check(TAB.list, LIST_HEADERS) || check(TAB.staples, STAPLE_HEADERS);
+  return msg ? msg + ' Undo the column change (Edit > Undo, or File > Version history). The add-on has stopped so it can\'t write into the wrong column.' : '';
 }
 
 /**
  * Who fills in Status, Savings, Flag and Why on the List.
  * Links only: the sheet's own formulas. Automatic: the script, so those four headings
  * become plain text. Everything else that is a formula stays a formula in both modes.
- * Also repairs: a heading formula someone replaced is put back, and anything typed
+ * Also repairs: a heading formula someone replaced or changed is put back, and anything typed
  * into a formula column (which blocks the whole column) is cleared.
+ * Only call after layoutProblem_() says the columns are in place.
  */
 function syncEngine_(auto) {
   var scripted = {};
@@ -153,7 +206,12 @@ function syncEngine_(auto) {
         repaired.push(tabName + ' column ' + letter);
       } else if (/^#REF/.test(String(shown[i])) && below) {
         below.clearContent();
+        if (has[i] !== formulas[letter]) sh.getRange(1, i + 1).setFormula(formulas[letter]);
         repaired.push(tabName + ' column ' + letter);
+      } else if (has[i] !== formulas[letter]) {
+        // An edited or older formula (for example its range slid down a row): put the right one back.
+        sh.getRange(1, i + 1).setFormula(formulas[letter]);
+        repaired.push(tabName + ' column ' + letter + ' (formula)');
       }
     });
   };
@@ -251,5 +309,8 @@ function flushStatus_() {
   if (!STATUS_ROWS_) return;
   var rows = STATUS_ROWS_;
   STATUS_ROWS_ = null;
-  if (rows.length) sheet_(TAB.status).getRange(2, 1, rows.length, 4).setValues(rows);
+  if (!rows.length) return;
+  var sh = sheet_(TAB.status);
+  ensureRows_(sh, rows.length + 1);
+  sh.getRange(2, 1, rows.length, 4).setValues(rows);
 }

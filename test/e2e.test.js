@@ -224,6 +224,135 @@ test('links only: something typed over a formula column is repaired on the next 
   assert.ok(list.getRange('N1').getFormula());
 });
 
+test('a heading formula that was changed (an older version, or a range that slid) is put back', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  const list = env.ss.getSheetByName('List');
+  list.getRange('F1').setFormula('={"Status";MAP(A3:A,LAMBDA(x,x))}');
+  const msg = g.runAll('test');
+  assert.match(msg, /Repaired List column F \(formula\)/);
+  assert.strictEqual(list.getRange('F1').getFormula(), g.listFormulas().F);
+  assert.doesNotMatch(g.runAll('again'), /Repaired/);
+});
+
+test('a column added to the List stops the add-on before it writes anything, and says why', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  const list = env.ss.getSheetByName('List');
+  typeRow(env, 'List', g.L, 2, { item: 'flour', product: 'Robin Hood 10 kg', superstore: 15.49 });
+  g.runAll('remember');
+  list.getRange(2, 1, 1, g.L.superstore + 1).clearContent();
+
+  list.insertColumnsAfter(g.L.product + 1, 1);                   // someone inserts a column after "Product"
+  list.getRange(4, 1).setValue('flour');
+  const before = list.dump();
+  const msg = g.runAll('test');
+  assert.match(msg, /columns have moved: "Status" should be in column F but is in column G/);
+  assert.strictEqual(list.dump(), before, 'nothing was written to the List');
+  assert.match(String(getSetting(env, 'Add-on script')), /^PROBLEM: The List tab's columns have moved/);
+  assert.match(g.recordTrip_(), /columns have moved/);
+  g.onEditInstalled({ range: list.getRange(4, 1), value: 'flour' });
+  assert.strictEqual(list.dump(), before, 'an edit does not write either');
+
+  list.deleteColumns(g.L.product + 2, 1);                        // undo
+  assert.match(g.runAll('test'), /item\(s\) checked/);
+  assert.match(String(getSetting(env, 'Add-on script')), /^Installed/);
+  assert.strictEqual(listCell(env, 4, 'product'), 'Robin Hood 10 kg');
+});
+
+test('a second tap while the sheet is busy does nothing and says so', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  typeRow(env, 'List', g.L, 2, { item: 'flour', qty: 1, superstore: 15.49, best: 12.49, store: 'Walmart', valid: dateCell(env, 3), bought: true });
+  env.state.lockBusy = true;
+  assert.match(g.recordTrip_(), /busy with another update/);
+  assert.strictEqual(listCell(env, 2, 'item'), 'flour');
+  assert.strictEqual(env.ss.getSheetByName('Trips').getLastRow(), 1);
+  env.state.lockBusy = false;
+  assert.match(g.recordTrip_(), /Trip saved: 1 item/);
+  assert.match(g.recordTrip_(), /Tick "Bought"/, 'the second tap finds nothing left to record');
+  assert.strictEqual(env.ss.getSheetByName('Trips').getLastRow(), 2);
+});
+
+test('a new item never lands on a row that still holds another item\'s numbers', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  const list = env.ss.getSheetByName('List'), staples = env.ss.getSheetByName('Staples');
+  // Staples: "butter" was cleared but its deal was left behind.
+  typeRow(env, 'Staples', g.ST, 2, { item: '', target: 5, best: 4.49, store: 'Walmart', valid: dateCell(env, 3) });
+  typeRow(env, 'List', g.L, 2, { item: 'eggs', staple: true });
+  g.onEditInstalled({ range: list.getRange(2, g.L.staple + 1), value: 'TRUE' });
+  assert.strictEqual(stapleCell(env, 2, 'item'), '', 'the half-empty row is left alone');
+  assert.strictEqual(stapleCell(env, 3, 'item'), 'eggs');
+  assert.strictEqual(stapleCell(env, 3, 'status'), 'Look up');
+  assert.deepStrictEqual(Array.from(g.emptyRows_('list', 2)), [3, 4]);
+  typeRow(env, 'List', g.L, 3, { superstore: 9.99 });           // a price with no item name
+  assert.deepStrictEqual(Array.from(g.emptyRows_('list', 2)), [4, 5]);
+});
+
+test('a cheaper deal already on the Staples tab is kept, with or without an end date', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  const list = env.ss.getSheetByName('List');
+  typeRow(env, 'Staples', g.ST, 2, { item: 'butter', best: 3.99, store: 'Superstore' });   // Superstore's own sale, no date
+  typeRow(env, 'List', g.L, 2, { item: 'butter', qty: 1, best: 4.49, store: 'Walmart', valid: dateCell(env, 3) });
+  g.onEditInstalled({ range: list.getRange(2, g.L.best + 1), value: '4.49' });
+  assert.strictEqual(stapleCell(env, 2, 'best'), 3.99);
+  assert.strictEqual(stapleCell(env, 2, 'store'), 'Superstore');
+  // A dearer deal there is replaced.
+  typeRow(env, 'Staples', g.ST, 2, { best: 5.25 });
+  g.runAll('test');
+  assert.strictEqual(stapleCell(env, 2, 'best'), 4.49);
+  assert.strictEqual(stapleCell(env, 2, 'store'), 'Walmart');
+});
+
+test('a staple alert that could not be emailed is tried again', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  typeRow(env, 'Staples', g.ST, 2, { item: 'coffee', target: 13, best: 12.99, store: 'Walmart', valid: dateCell(env, 3) });
+  env.state.mailFails = true;
+  g.runAll('first');
+  assert.strictEqual(env.mails.length, 0);
+  assert.strictEqual(stapleCell(env, 2, 'alerted'), '', 'not marked as alerted');
+  assert.strictEqual(g.getStatus_('Staples email').ok, false);
+  env.state.mailFails = false;
+  g.runAll('second');
+  assert.strictEqual(env.mails.length, 1);
+  assert.notStrictEqual(stapleCell(env, 2, 'alerted'), '');
+  assert.strictEqual(g.getStatus_('Staples email').ok, true);
+  g.runAll('third');
+  assert.strictEqual(env.mails.length, 1);
+});
+
+test('clearing several remembered prices at once forgets them all', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  const list = env.ss.getSheetByName('List');
+  typeRow(env, 'List', g.L, 2, { item: 'flour', superstore: 15.49 });
+  typeRow(env, 'List', g.L, 3, { item: 'eggs', superstore: 4.29 });
+  g.runAll('remember');
+  assert.strictEqual(g.loadProducts_().eggs.ssPrice, 4.29);
+  const block = list.getRange(2, g.L.superstore + 1, 2, 1);
+  block.clearContent();
+  g.onEditInstalled({ range: block });
+  assert.strictEqual(listCell(env, 2, 'superstore'), '');
+  assert.strictEqual(listCell(env, 3, 'superstore'), '');
+  assert.strictEqual(g.loadProducts_().flour.ssPrice, '');
+  assert.strictEqual(g.loadProducts_().eggs.ssPrice, '');
+});
+
+test('a January date typed in December asks for the year instead of guessing', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  typeRow(env, 'List', g.L, 2, { item: 'honey', qty: 1, best: 7.5, store: 'Walmart', valid: dateCell(env, -340) });
+  assert.strictEqual(listCell(env, 2, 'status'), 'Needs date');
+  assert.match(listCell(env, 2, 'why'), /long past.*type the year too/);
+  typeRow(env, 'Staples', g.ST, 2, { item: 'honey', target: 8, best: 7.5, store: 'Walmart', valid: dateCell(env, -340) });
+  g.runAll('test');
+  assert.strictEqual(stapleCell(env, 2, 'status'), 'Needs date');
+  assert.strictEqual(env.mails.length, 0, 'an old deal never comes back as a good price');
+});
+
 test('record trip: tallies savings, removes bought rows, keeps the List the same size', () => {
   const env = linksEnv();
   const g = env.ctx;
@@ -343,6 +472,7 @@ test('recipe without a key explains what to do', () => {
   g.setup();
   env.ss.getSheetByName('Recipe').getRange(4, 1).setValue('pancakes');
   assert.match(g.addRecipe_(), /No Claude API key/);
+  assert.strictEqual(env.ss.getSheetByName('Recipe').getRange(4, 1).getValue(), 'pancakes', 'the pasted recipe is not lost');
 });
 
 /* ---------- Automatic mode (opt-in, off by default): the script reads the flyers ---------- */

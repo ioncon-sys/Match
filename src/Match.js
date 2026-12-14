@@ -217,7 +217,11 @@ function whyNoMatch(considered) {
 // These functions are the plain-JavaScript twin of the sheet formulas in Formulas.js.
 // test/formulas.test.js checks they agree with results recorded from a real Google Sheet.
 
-/** A typed date ("Dec 18", "2026-12-18", or a date cell) -> 'YYYY-MM-DD', or '' if unreadable. */
+/**
+ * A typed date ("Dec 18", "2026-12-18", or a date cell) -> 'YYYY-MM-DD', or '' if unreadable.
+ * No guessing of the year: "Jan 6" means this January, as Sheets reads it. A date from long
+ * ago gets "Needs date" and a note to type the year (see evaluateTypedDeal).
+ */
 function parseTypedDate(v, today) {
   var out = '';
   if (isDate_(v)) {
@@ -237,9 +241,6 @@ function parseTypedDate(v, today) {
     if (mi < 0 || day < 1 || day > 31) return '';
     out = String(today).slice(0, 4) + '-' + ('0' + (mi + 1)).slice(-2) + '-' + ('0' + day).slice(-2);
   }
-  // "Jan 2" typed in November or December means next year (Sheets fills in this year).
-  var y = Number(String(today).slice(0, 4)), tm = Number(String(today).slice(5, 7));
-  if (tm >= 11 && Number(out.slice(5, 7)) <= 2 && Number(out.slice(0, 4)) === y) out = (y + 1) + out.slice(4);
   return out;
 }
 
@@ -277,7 +278,10 @@ function evaluateTypedDeal(d, ctx) {
       savings: status === 'Matched' || status === 'Shop early' ? savingsFor(ss, d.price, d.qty) : null };
   };
   if (typeof d.price !== 'number' || !(d.price > 0) || !sv) { reasons.push(FX_WHY.lookup); return out('Look up'); }
+  // A date from long ago is nearly always "Jan 6" typed in December, which Sheets reads as last January.
+  var longAgo = d.validTo && d.validTo < addDays(ctx.today, -300);
   if (sv === 'ss') {
+    if (longAgo) { reasons.push(FX_WHY.oldDate); return out('Needs date'); }
     if (d.validTo && d.validTo < ctx.today) { reasons.push('Superstore sale ended ' + prettyDay(d.validTo)); return out('Ad ended'); }
     reasons.push(FX_WHY.ssSale);
     return out('Superstore sale');
@@ -286,6 +290,7 @@ function evaluateTypedDeal(d, ctx) {
     reasons.push(String(d.validRaw === undefined || d.validRaw === null ? '' : d.validRaw).trim() ? FX_WHY.badDate : FX_WHY.noDate);
     return out('Needs date');
   }
+  if (longAgo) { reasons.push(FX_WHY.oldDate); return out('Needs date'); }
   if (d.validTo < ctx.today) { reasons.push('Ad ended ' + prettyDay(d.validTo) + '.'); return out('Ad ended'); }
   if (d.validTo > addDays(ctx.today, 45)) { reasons.push(FX_WHY.farDate); return out('Needs date'); }
 

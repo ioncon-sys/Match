@@ -49,7 +49,8 @@ class Sheet {
   insertRowsAfter(r, n) { this.shift((rr, cc) => [rr > r ? rr + n : rr, cc]); this.maxRows += n; }
   insertColumnsAfter(c, n) { this.shift((rr, cc) => [rr, cc > c ? cc + n : cc]); this.maxCols += n; }
   appendRow(vals) { const r = this.getLastRow() + 1; if (r > this.maxRows) this.maxRows = r; vals.forEach((v, i) => { this.cell(r, i + 1).v = v; }); this.book.dirty = true; }
-  setConditionalFormatRules(rules) { this.rules = rules; }
+  setConditionalFormatRules(rules) { this.rules = rules.slice(); }
+  getConditionalFormatRules() { return this.rules.slice(); }
   setFrozenRows() {} setFrozenColumns() {} setHiddenGridlines() {} setColumnWidth() {} setRowHeight() {} hideColumns() {}
   // Text dump for checking by eye.
   dump(maxCols) {
@@ -109,7 +110,8 @@ function range(sh, r, c, nr, nc) {
     clearNote: () => each(x => { delete x.note; }),
     getNote: () => sh.peek(r, c).note || '',
     protect: () => { const p = { setDescription: () => p, setWarningOnly: () => p }; return p; },
-    getSheet: () => sh, getRow: () => r, getColumn: () => c, getNumRows: () => nr, getNumColumns: () => nc
+    getSheet: () => sh, getRow: () => r, getColumn: () => c, getNumRows: () => nr, getNumColumns: () => nc,
+    getLastRow: () => r + nr - 1, getLastColumn: () => c + nc - 1
   };
   // Any formatting method (setFontWeight, setBackground, ...): accept and chain. Anything else is a typo.
   proxy = new Proxy(api, { get: (t, p) => {
@@ -197,6 +199,8 @@ function makeEnv(fetchHandler) {
   const mails = [];
   const fetches = [];
   const triggers = [];
+  // Switches a test can flip: a lock someone else holds, an email service that is failing.
+  const state = { lockBusy: false, mailFails: false };
   const dvBuilder = () => {
     const d = {};
     const b = {
@@ -209,8 +213,10 @@ function makeEnv(fetchHandler) {
     };
     return b;
   };
-  const cfBuilder = () => {
-    const d = {};
+  const cfBuilder = (from) => {
+    const d = Object.assign({}, from || {});
+    d.getRanges = () => d.ranges;
+    d.copy = () => cfBuilder(d);
     const b = {
       whenTextEqualTo: (t) => { d.text = t; return b; }, whenFormulaSatisfied: (f) => { d.formula = f; return b; },
       setBackground: (c) => { d.bg = c; return b; }, setFontColor: (c) => { d.color = c; return b; }, setBold: (x) => { d.bold = x; return b; },
@@ -221,10 +227,10 @@ function makeEnv(fetchHandler) {
   const trigger = (fn) => { const t = { getHandlerFunction: () => fn }; const b = new Proxy({}, { get: (_, p) => (p === 'create' ? () => { triggers.push(t); return t; } : () => b) }); return b; };
   const env = {
     console,
-    SpreadsheetApp: { getActive: () => ss, newDataValidation: dvBuilder, newConditionalFormatRule: cfBuilder, getUi: () => ({}), RecalculationInterval: { HOUR: 'HOUR' } },
+    SpreadsheetApp: { getActive: () => ss, newDataValidation: dvBuilder, newConditionalFormatRule: () => cfBuilder(), getUi: () => ({}), RecalculationInterval: { HOUR: 'HOUR' } },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },
-    LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    LockService: { getDocumentLock: () => ({ tryLock: () => !state.lockBusy, releaseLock: () => {} }) },
     Utilities: {
       sleep: () => {},
       formatDate: (d, tz, fmt) => fmt === 'yyyy-MM-dd'
@@ -232,7 +238,10 @@ function makeEnv(fetchHandler) {
         : new Intl.DateTimeFormat('en-CA', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(d)
     },
     UrlFetchApp: { fetch: (url, params) => { fetches.push({ url, params }); return fetchHandler(url, params); } },
-    MailApp: { sendEmail: (to, subject, body, opts) => mails.push({ to, subject, body, html: (opts && opts.htmlBody) || '' }) },
+    MailApp: { sendEmail: (to, subject, body, opts) => {
+      if (state.mailFails) throw new Error('Service invoked too many times for one day: email.');
+      mails.push({ to, subject, body, html: (opts && opts.htmlBody) || '' });
+    } },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
     ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger: (t) => { triggers.splice(triggers.indexOf(t), 1); }, newTrigger: trigger }
   };
@@ -242,7 +251,7 @@ function makeEnv(fetchHandler) {
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8'), ctx, { filename: f });
   ss.g = ctx;
   ss.DateClass = vm.runInContext('Date', ctx);
-  return { ctx, ss, props, mails, fetches, triggers };
+  return { ctx, ss, props, mails, fetches, triggers, state };
 }
 
 function jsonResponse(obj, code) {

@@ -57,9 +57,9 @@ function parseRecipeResponse(json) {
   if (!text) throw new Error('Claude reply had no text.');
   var data = JSON.parse(text);
   if (!data || !Array.isArray(data.items)) throw new Error('Claude reply was not an ingredient list.');
-  return data.items.filter(function (x) { return x && typeof x.item === 'string' && x.item.trim(); }).map(function (x) {
-    return { item: x.item.trim().toLowerCase(), qty: Math.max(1, Math.min(Number(x.qty) || 1, 20)),
-      note: String(x.note || ''), pantry: !!x.pantry };
+  return data.items.filter(function (x) { return x && typeof x.item === 'string' && cellText(x.item); }).map(function (x) {
+    return { item: cellText(x.item).toLowerCase(), qty: Math.max(1, Math.min(Number(x.qty) || 1, 20)),
+      note: cellText(x.note), pantry: !!x.pantry };
   });
 }
 

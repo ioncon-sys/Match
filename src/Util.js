@@ -178,3 +178,11 @@ function itemKey(s) { return norm(s); }
 
 /** True for a date value (works for dates from the sheet as well as ones made in code). */
 function isDate_(v) { return Object.prototype.toString.call(v) === '[object Date]'; }
+
+/**
+ * Text that came from outside (a flyer, a recipe) on its way into a cell. A cell that starts
+ * with "=", "+", "-" or "@" would be read as a formula, so those leading characters are dropped.
+ */
+function cellText(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/^[\s=+@-]+/, '').trim();
+}

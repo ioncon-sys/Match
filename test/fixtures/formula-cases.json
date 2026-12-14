@@ -19,7 +19,7 @@
     ["pasta", 1, false, "", 3, 2, "Superstore (its own sale)", "", ""],
     ["oats", 1, true, "", 5, 4, "Walmart", "2026-12-22", "https://example.com/ad"],
     ["jam", 0, false, "", 5, 4, "save on foods", "2026-12-22", "https://example.com/ad"],
-    ["honey", 3, false, "", 10, 7.5, "Fresh St Market", "Jan 2", "https://example.com/ad"],
+    ["honey", 3, false, "", 10, 7.5, "Fresh St Market", "2027-01-02", "https://example.com/ad"],
     ["beans", 1, false, "", 3, "abc", "Walmart", "2026-12-22", ""],
     ["lentils", 1, false, "", 3, 0, "Walmart", "2026-12-22", ""],
     ["ketchup", 1, false, "", 3, "", "Walmart", "2026-12-22", ""],

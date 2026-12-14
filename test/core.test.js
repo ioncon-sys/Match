@@ -140,8 +140,18 @@ test('recipe reply parsing and errors', () => {
 test('typed dates', () => {
   assert.strictEqual(g.parseTypedDate('Dec 18', '2026-12-14'), '2026-12-18');
   assert.strictEqual(g.parseTypedDate('thu dec 18', '2026-12-14'), '2026-12-18');
-  assert.strictEqual(g.parseTypedDate('Jan 2', '2026-12-28'), '2027-01-02');
+  assert.strictEqual(g.parseTypedDate('Jan 2', '2026-12-28'), '2026-01-02'); // no guessing of the year
   assert.strictEqual(g.parseTypedDate('18 dec', '2026-12-14'), '2026-12-18');
   assert.strictEqual(g.parseTypedDate('2026-12-18', '2026-12-14'), '2026-12-18');
   assert.strictEqual(g.parseTypedDate('soon', '2026-12-14'), '');
+});
+
+test('text from outside can never start a formula in a cell', () => {
+  assert.strictEqual(g.cellText('=IMPORTXML("http://x","//a")'), 'IMPORTXML("http://x","//a")');
+  assert.strictEqual(g.cellText(' +1 for butter'), '1 for butter');
+  assert.strictEqual(g.cellText('@SUM(A1)'), 'SUM(A1)');
+  assert.strictEqual(g.cellText('Robin Hood Flour'), 'Robin Hood Flour');
+  assert.strictEqual(g.cellText(null), '');
+  const items = g.parseRecipeResponse({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{"items":[{"item":"=HYPERLINK(1)","qty":1,"note":"","pantry":false}]}' }] });
+  assert.strictEqual(items[0].item, 'hyperlink(1)');
 });

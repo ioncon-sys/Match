@@ -53,9 +53,8 @@ function dailyCheck() {
   var today = ymd(new Date());
   var isShopDay = settings.shoppingDays.indexOf(dowOf(today)) >= 0 || settings.oneOffDay === today;
   if (!settings.auto) {
-    runAll('daily tidy-up');
-    sendFlyerReminder_(settings, today);
-    flushStatus_();
+    // One locked step, so two people's timers can't both send the reminder.
+    withLock_(function () { run_('daily tidy-up', false); sendFlyerReminder_(settings, today); });
     return;
   }
   var lastFull = Number(props.getProperty(PROP.lastFull) || 0);
@@ -102,42 +101,62 @@ function onEditInstalled(e) {
   if (name === TAB.settings) { runNew('settings changed'); return; }
   if (name === TAB.staples) { if (row >= 2 || e.range.getNumRows() > 1) runNew('staples edit'); return; }
   if (name !== TAB.list) return;
+  // The memory update and the run that follows happen in one locked step. Otherwise a run
+  // already in flight could save its older copy of the memory over this change.
+  withLock_(function () { listEdited_(e.range); return run_('edit', true); });
+}
 
+/**
+ * After an edit on the List (one cell or a pasted block): default the quantity to 1, and
+ * keep the remembered product and Superstore price in step with what is now on each row.
+ * An emptied Product or Superstore $ cell means "forget what you remembered".
+ */
+function listEdited_(range) {
+  if (layoutProblem_()) return; // the run that follows reports it
+  var sh = range.getSheet();
+  var r1 = Math.max(2, range.getRow()), r2 = Math.min(range.getLastRow(), sh.getMaxRows(), r1 + 199);
+  var c1 = range.getColumn(), c2 = range.getLastColumn();
+  var covers = function (i) { return c1 <= i + 1 && c2 >= i + 1; };
+  var memory = covers(L.product) || covers(L.superstore);
+  if (r2 < r1 || !(covers(L.item) || memory)) return;
   var auto = readSettings_().auto;
-  var single = e.range.getNumRows() === 1 && e.range.getNumColumns() === 1 && row >= 2;
-  var item = single ? String(sh.getRange(row, L.item + 1).getValue()).trim() : '';
-  var key = itemKey(item);
-  var typed = single ? e.range.getValue() : '';
-
-  if (key && col === L.item + 1 && !sh.getRange(row, L.qty + 1).getValue()) sh.getRange(row, L.qty + 1).setValue(1);
-
-  if (key && (col === L.product + 1 || col === L.superstore + 1)) {
-    var products = loadProducts_();
-    var p = products[key] || (products[key] = newProduct_(key));
-    if (col === L.product + 1) {
-      var label = String(typed || '').trim();
-      var c = (p.candidates || []).filter(function (x) { return x.label === label; })[0];
-      if (c) applyCandidate_(p, c.c);
-      else { p.chosen = label; p.name = label; p.brand = ''; p.code = ''; p.size = (parseSizes(label)[0] ? formatSize(parseSizes(label)[0]) : ''); }
-      p.locked = !!label; // an emptied cell means "forget my choice"
-    } else if (typeof typed === 'number' && typed > 0) {
-      p.ssPrice = typed; p.ssChecked = new Date();
-      e.range.clearNote();
-    } else {
-      p.ssPrice = ''; p.ssChecked = ''; // emptied: forget the remembered price
-      e.range.clearNote();
+  var vals = sh.getRange(r1, 1, r2 - r1 + 1, L.superstore + 1).getValues();
+  var products = memory ? loadProducts_() : null, changed = false;
+  vals.forEach(function (v, i) {
+    var rowNum = r1 + i, key = itemKey(String(v[L.item]).trim());
+    if (!key) return;
+    if (covers(L.item) && !v[L.qty]) sh.getRange(rowNum, L.qty + 1).setValue(1);
+    if (memory) {
+      var p = products[key] || (products[key] = newProduct_(key));
+      if (covers(L.product)) {
+        var label = String(v[L.product] || '').trim();
+        var c = (p.candidates || []).filter(function (x) { return x.label === label; })[0];
+        if (c) applyCandidate_(p, c.c);
+        else { p.chosen = label; p.name = label; p.brand = ''; p.code = ''; p.size = (parseSizes(label)[0] ? formatSize(parseSizes(label)[0]) : ''); }
+        p.locked = !!label; // an emptied cell means "forget my choice"
+      }
+      if (covers(L.superstore)) {
+        var typed = v[L.superstore];
+        if (typeof typed === 'number' && typed > 0) { p.ssPrice = typed; p.ssChecked = new Date(); }
+        else { p.ssPrice = ''; p.ssChecked = ''; } // emptied: forget the remembered price
+        sh.getRange(rowNum, L.superstore + 1).clearNote();
+      }
+      changed = true;
     }
-    saveProducts_(products);
-    if (auto) sh.getRange(row, L.status + 1).setValue('');
-  } else if (auto && key && col === L.item + 1) {
-    sh.getRange(row, L.status + 1).setValue('');
-  }
-  runNew('edit');
+    if (auto) sh.getRange(rowNum, L.status + 1).setValue('');
+  });
+  if (changed) saveProducts_(products);
 }
 
 /* ---------- Savings tally (feature 6) ---------- */
 
-function recordTrip_() {
+/** Runs one at a time: a second tap waits, then finds nothing left to record. */
+function recordTrip_() { return withLock_(recordTripLocked_); }
+
+function recordTripLocked_() {
+  ensureTabs_();
+  var layout = layoutProblem_();
+  if (layout) return layout;
   var sh = sheet_(TAB.list);
   var settings = readSettings_();
   var today = ymd(new Date());
@@ -168,30 +187,50 @@ function recordTrip_() {
 
 /* ---------- Recipe to list (feature 7) ---------- */
 
+var RECIPE_EMPTY = '(paste here)', RECIPE_BUSY = '(reading the recipe...)';
+
+/**
+ * Three steps. Take the pasted text (locked, so a second tap finds nothing to take), ask
+ * Claude with the sheet unlocked (that can take a while), then add the items (locked).
+ */
 function addRecipe_() {
   var sh = sheet_(TAB.recipe);
-  var text = String(sh.getRange('A4').getValue()).trim();
-  if (!text || text === '(paste here)') return 'Paste a recipe in the box on the Recipe tab first.';
+  var text = withLock_(function () {
+    var t = String(sh.getRange('A4').getValue()).trim();
+    if (!t || t === RECIPE_EMPTY || t === RECIPE_BUSY) return '';
+    sh.getRange('A4').setValue(RECIPE_BUSY);
+    return 'recipe:' + t;
+  });
+  if (text.indexOf('recipe:') !== 0) return text || 'Paste a recipe in the box on the Recipe tab first.';
+  text = text.slice(7);
   var items;
   try {
     items = claudeRecipe_(text);
   } catch (e) {
+    sh.getRange('A4').setValue(text); // put the recipe back so it isn't lost
     sh.getRange('A7').setValue('Problem: ' + e.message);
     return 'Recipe not added: ' + e.message;
   }
-  var open = rows_(TAB.list).filter(function (r) { return String(r[L.item]).trim() && r[L.bought] !== true; })
-    .map(function (r) { return itemKey(r[L.item]); });
-  var pick = recipeItemsToAdd(items, open, readSettings_().alwaysHave);
-  if (pick.add.length) {
-    var list = sheet_(TAB.list);
-    // One at a time into the first empty rows, so nothing already on the list is written over.
-    pick.add.forEach(function (x) { list.getRange(firstEmptyRow_('list'), 1, 1, 2).setValues([[x.item, x.qty]]); });
-  }
-  sh.getRange('A7').setValue('Added: ' + (pick.add.map(function (x) { return x.item; }).join(', ') || 'nothing new') +
-    (pick.skipped.length ? '\nSkipped: ' + pick.skipped.join(', ') : ''));
-  sh.getRange('A4').setValue('(paste here)');
-  if (pick.add.length) runNew('recipe');
-  return pick.add.length + ' ingredient(s) added to the List.';
+  var done = withLock_(function () {
+    ensureTabs_();
+    var layout = layoutProblem_();
+    if (layout) return layout;
+    var open = rows_(TAB.list).filter(function (r) { return String(r[L.item]).trim() && r[L.bought] !== true; })
+      .map(function (r) { return itemKey(r[L.item]); });
+    var pick = recipeItemsToAdd(items, open, readSettings_().alwaysHave);
+    if (pick.add.length) {
+      // Into free rows only, so nothing already on the list is written over.
+      var list = sheet_(TAB.list), free = emptyRows_('list', pick.add.length);
+      pick.add.forEach(function (x, i) { list.getRange(free[i], 1, 1, 2).setValues([[x.item, x.qty]]); });
+    }
+    sh.getRange('A7').setValue('Added: ' + (pick.add.map(function (x) { return x.item; }).join(', ') || 'nothing new') +
+      (pick.skipped.length ? '\nSkipped: ' + pick.skipped.join(', ') : ''));
+    sh.getRange('A4').setValue(RECIPE_EMPTY);
+    if (pick.add.length) run_('recipe', true);
+    return pick.add.length + ' ingredient(s) added to the List.';
+  });
+  if (!/added to the List/.test(done)) sh.getRange('A4').setValue(text); // busy or blocked: keep the recipe for another try
+  return done;
 }
 
 /* ---------- Keys and optional Superstore lookup ---------- */

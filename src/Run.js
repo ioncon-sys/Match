@@ -18,14 +18,26 @@ function runAll(reason) { return withLock_(function () { return run_(reason || '
 /** Quick run after an edit. In Automatic mode it only looks up rows nobody has checked yet. */
 function runNew(reason) { return withLock_(function () { return run_(reason || 'new items', true); }); }
 
+/**
+ * Everything that writes to the sheet goes through here, one at a time. A second tap, a
+ * second person's timer or an edit made mid-run waits its turn (up to 25 seconds) instead
+ * of working from rows that are about to move.
+ */
 function withLock_(fn) {
   var lock = LockService.getDocumentLock();
-  if (!lock.tryLock(3000)) return 'A run is already going; this one was skipped.';
+  if (!lock.tryLock(25000)) return 'The sheet is busy with another update. Try again in a minute.';
   try { return fn(); } finally { try { flushStatus_(); } finally { lock.releaseLock(); } }
 }
 
 function run_(reason, onlyNew) {
   ensureTabs_();
+  var layout = layoutProblem_();
+  if (layout) {
+    setStatus_('Sheet layout', false, layout);
+    setAddonMarker_('PROBLEM: ' + layout);
+    return layout;
+  }
+  setStatus_('Sheet layout', true, 'Columns are where the add-on expects them.');
   var started = new Date();
   var settings = readSettings_();
   var repaired = syncEngine_(settings.auto);
@@ -174,7 +186,7 @@ function processItem_(w, st) {
   // Keep the Superstore shelf price fresh when the lookup is on.
   if (st.ssCfg.on && !st.ssErr && p.code && daysSince_(p.ssChecked) > 6) {
     try {
-      var found = superstoreSearch_(st.net, st.ssCfg, (p.brand + ' ' + p.name).trim()).filter(function (c) { return c.code === p.code; })[0];
+      var found = superstoreSearch_(st.net, st.ssCfg, (p.brand + ' ' + p.name).trim()).filter(function (c) { return String(c.code) === String(p.code); })[0];
       if (found && typeof found.superstorePrice === 'number') { p.ssPrice = found.superstorePrice; p.ssChecked = new Date(); }
     } catch (e) { if (e.name !== 'SourceError') throw e; st.ssErr = e; }
   }
@@ -278,6 +290,7 @@ function saveProducts_(map) {
     return [p.key, p.chosen, p.brand, p.name, p.size, p.code, p.ssPrice, p.ssChecked, p.url, p.source, p.locked === true, cands];
   });
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, PRODUCT_HEADERS.length).clearContent();
+  ensureRows_(sh, rows.length + 1);
   if (rows.length) sh.getRange(2, 1, rows.length, PRODUCT_HEADERS.length).setValues(rows);
 }
 
@@ -285,9 +298,13 @@ function saveProducts_(map) {
 
 function loadHistory_() {
   var rows = rows_(TAB.history);
-  var keys = {};
-  rows.forEach(function (r) { keys[r[10] + '|' + r[1] + '|' + r[4]] = true; });
-  return { rows: rows, keys: keys, pending: [] };
+  var keys = {}, shelf = {};
+  rows.forEach(function (r) {
+    // A typed deal that did not count ("No") is kept apart, so it is recorded again once it does.
+    keys[r[10] + '|' + r[1] + '|' + r[4] + (r[8] === 'No' && /^typed-/.test(String(r[10])) ? '|no' : '')] = true;
+    if (r[5] === 'superstore shelf') shelf[r[1]] = r[4];
+  });
+  return { rows: rows, keys: keys, pending: [], shelf: shelf };
 }
 
 function recordFlyerItems_(w, flyerItems, st) {
@@ -308,9 +325,8 @@ function recordFlyerItems_(w, flyerItems, st) {
 
 /** Superstore's regular price: one History row each time it changes. */
 function recordShelfPrice_(key, price, st) {
-  var k = 'shelf|' + key + '|' + price;
-  if (st.history.keys[k]) return;
-  st.history.keys[k] = true;
+  if (st.history.shelf[key] === price) return;
+  st.history.shelf[key] = price;
   var row = [new Date(), key, 'Real Canadian Superstore', 'regular shelf price', price, 'superstore shelf', '', '', '', '', 'shelf'];
   st.history.rows.push(row);
   st.history.pending.push(row);
@@ -351,7 +367,9 @@ function pricesSeen_(key, history, days) {
 function appendHistory_(history) {
   if (!history.pending.length) return;
   var sh = sheet_(TAB.history);
-  sh.getRange(sh.getLastRow() + 1, 1, history.pending.length, HISTORY_HEADERS.length).setValues(history.pending);
+  var start = sh.getLastRow() + 1;
+  ensureRows_(sh, start + history.pending.length - 1);
+  sh.getRange(start, 1, history.pending.length, HISTORY_HEADERS.length).setValues(history.pending);
   history.pending = [];
 }
 
@@ -367,9 +385,12 @@ function writeListResults_(work, results, st) {
     w.rows.forEach(function (rowNum) {
       var qty = w.qtyByRow[rowNum];
       var savings = use ? savingsFor(r.ssPrice, use.fi.price, qty || 1) : null;
-      sh.getRange(rowNum, L.product + 1, 1, 2).setValues([[r.product, r.status]]);
-      sh.getRange(rowNum, L.superstore + 1, 1, 9).setValues([[
-        r.ssPrice === null ? '' : r.ssPrice,
+      // A source that is down blanks the prices it would have found, never what a person typed.
+      var down = r.status === 'Source down';
+      if (down) sh.getRange(rowNum, L.status + 1).setValue(r.status);
+      else sh.getRange(rowNum, L.product + 1, 1, 2).setValues([[r.product, r.status]]);
+      if (r.ssPrice !== null) sh.getRange(rowNum, L.superstore + 1).setValue(r.ssPrice);
+      sh.getRange(rowNum, L.best + 1, 1, 8).setValues([[
         use ? use.fi.price : (sale ? sale.price : ''),
         use ? use.fi.store : (sale ? 'Superstore (own sale)' : ''),
         ends ? dateFromYmd_(ends) : '',
@@ -379,6 +400,7 @@ function writeListResults_(work, results, st) {
         r.why.join(' '),
         r.hint
       ]]);
+      if (down) return;
       var pc = sh.getRange(rowNum, L.product + 1);
       if (r.candidates.length) {
         pc.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(r.candidates, true).setAllowInvalid(true).build());
@@ -481,10 +503,10 @@ var REMEMBER_PRICE_DAYS = 45;
 function recordTypedDeal_(key, fi, status, why, st) {
   // No end date (a Superstore sale): count it once a week.
   var id = 'typed-' + storeKey(fi.store) + '-' + (fi.validTo || 'week' + Math.floor(Date.parse(st.ctx.today) / 604800000));
-  var k = id + '|' + key + '|' + fi.price;
+  var ok = status !== 'No match';
+  var k = id + '|' + key + '|' + fi.price + (ok ? '' : '|no');
   if (st.history.keys[k]) return;
   st.history.keys[k] = true;
-  var ok = status !== 'No match';
   var row = [new Date(), key, fi.store, 'typed: ' + fi.name, fi.price, isSuperstore(fi.store) ? 'superstore flyer' : 'flyer',
     '', fi.validTo, ok ? 'Yes' : 'No', ok ? '' : why, id];
   st.history.rows.push(row);
@@ -502,12 +524,15 @@ function syncStaplesFromList_() {
     var k = itemKey(r[L.item]);
     if (k && r[L.staple] === true && !have[k]) { have[k] = true; add.push(String(r[L.item]).trim()); }
   });
-  add.forEach(function (name) { sheet_(TAB.staples).getRange(firstEmptyRow_('staples'), ST.item + 1).setValue(name); });
+  if (!add.length) return;
+  var free = emptyRows_('staples', add.length);
+  add.forEach(function (name, i) { sheet_(TAB.staples).getRange(free[i], ST.item + 1).setValue(name); });
 }
 
 /**
  * A good deal typed on the List is copied to that item's Staples row, so nobody types it twice.
- * Only when the Staples row has no deal, an ended one, or a dearer one.
+ * Only when the Staples row has no deal, an ended one, or a dearer one. A cheaper deal
+ * already there stays, with or without an end date.
  */
 function feedStaples_(deals, st) {
   var sh = sheet_(TAB.staples);
@@ -516,7 +541,8 @@ function feedStaples_(deals, st) {
     if (!d) return;
     var has = typeof r[ST.best] === 'number' && r[ST.best] > 0;
     var ends = parseTypedDate(r[ST.valid], st.ctx.today);
-    if (has && ends && ends >= st.ctx.today && r[ST.best] <= d.price) return;
+    var ended = !!ends && ends < st.ctx.today;
+    if (has && !ended && r[ST.best] <= d.price) return;
     if (!String(r[ST.product] || '').trim() && d.product) sh.getRange(i + 2, ST.product + 1).setValue(d.product);
     sh.getRange(i + 2, ST.best + 1, 1, 4).setValues([[d.price, d.store, d.validTo ? dateFromYmd_(d.validTo) : '', d.link]]);
   });
@@ -530,7 +556,7 @@ function feedStaples_(deals, st) {
 function tidyStaples_(st) {
   var sh = sheet_(TAB.staples);
   var data = rows_(TAB.staples);
-  var out = [], alerts = [], changed = false;
+  var out = [], alerts = [], alertRows = [];
   data.forEach(function (r, i) {
     var item = String(r[ST.item]).trim();
     var row = ['', '', '', r[ST.alerted] === undefined ? '' : r[ST.alerted]];
@@ -554,23 +580,29 @@ function tidyStaples_(st) {
         var id = storeKey(d.store) + '-' + res.deal.validTo + '@' + d.best;
         if (id !== String(r[ST.alerted] || '')) {
           alerts.push(item + ': ' + res.alert + (/^https?:\/\//i.test(d.link) ? '\n   ' + d.link : ''));
-          row[3] = id;
+          alertRows.push({ i: i, id: id });
         }
       }
     }
-    for (var c = 0; c < 4; c++) if (String(r[ST.lowSeen + c] === undefined ? '' : r[ST.lowSeen + c]) !== String(row[c])) changed = true;
     out.push(row);
   });
-  if (changed) sh.getRange(2, ST.lowSeen + 1, out.length, 4).setValues(out);
+  // Send first. A deal counts as "alerted" only once the email has really gone, so a failed send is tried again.
   if (alerts.length) {
     try {
       MailApp.sendEmail(alertTo_(st.settings), 'Grocery staples on sale (' + alerts.length + ')',
         'Good prices this week you can get at Superstore with Ad Match:\n\n' + alerts.join('\n\n') +
         '\n\nOpen the sheet: ' + ss_().getUrl());
+      alertRows.forEach(function (a) { out[a.i][3] = a.id; });
+      setStatus_('Staples email', true, 'Sent ' + prettyDay(st.ctx.today) + ': ' + alerts.length + ' good price' + (alerts.length === 1 ? '' : 's') + '.');
     } catch (e) {
-      setStatus_('Staples email', false, 'Could not send the alert email: ' + e.message);
+      setStatus_('Staples email', false, 'Could not send the alert email (it will be tried again): ' + e.message);
     }
   }
+  var changed = data.some(function (r, i) {
+    for (var c = 0; c < 4; c++) if (String(r[ST.lowSeen + c] === undefined ? '' : r[ST.lowSeen + c]) !== String(out[i][c])) return true;
+    return false;
+  });
+  if (changed) sh.getRange(2, ST.lowSeen + 1, out.length, 4).setValues(out);
 }
 
 function alertTo_(settings) {
@@ -609,7 +641,8 @@ function flyerTodo_(settings, ctx) {
     var exact = String(product || '').trim();
     out.push({
       name: name + (exact && norm(exact) !== key ? ' (' + exact + ')' : ''),
-      why: res.status === 'Ad ended' && ends ? 'last ad ended ' + prettyDay(ends) : 'not looked up yet',
+      why: res.status === 'Ad ended' && ends ? 'last ad ended ' + prettyDay(ends) :
+        res.status === 'Needs date' ? 'needs the ad\'s last day' : 'not looked up yet',
       url: flippWebSearchUrl((exact || name).split(' · ').join(' '), settings.postal)
     });
   };
@@ -637,10 +670,10 @@ function sendFlyerReminder_(settings, today) {
   if (settings.auto || settings.reminderDays.indexOf(dowOf(today)) < 0) return 0;
   var props = PropertiesService.getScriptProperties();
   if (props.getProperty(PROP.lastReminder) === today) return 0;
+  if (layoutProblem_()) return 0;
   var ctx = { today: today, shopDay: nextShoppingDay(today, settings.shoppingDays, settings.oneOffDay), competitors: settings.competitors };
   var todo = flyerTodo_(settings, ctx);
   if (!todo.length) return 0;
-  props.setProperty(PROP.lastReminder, today);
   var n = todo.length, things = n + ' thing' + (n === 1 ? '' : 's');
   var intro = 'New flyers are usually out today. ' + things + ' to look up for your next trip (' + prettyDay(ctx.shopDay) + '):';
   var outro = 'Found the same brand and size cheaper? Type the price, store and the ad\'s last day on the List or Staples tab:';
@@ -652,6 +685,7 @@ function sendFlyerReminder_(settings, today) {
     '<p style="color:#666;font-size:12px">To stop these emails, clear "Weekly reminder day" on the Settings tab.</p>';
   try {
     MailApp.sendEmail(alertTo_(settings), 'Flyer check: ' + things + ' to look up this week', text, { htmlBody: html });
+    props.setProperty(PROP.lastReminder, today);
     setStatus_('Weekly reminder', true, 'Sent ' + prettyDay(today) + ': ' + things + '.');
   } catch (e) {
     setStatus_('Weekly reminder', false, 'Could not send the reminder email: ' + e.message);

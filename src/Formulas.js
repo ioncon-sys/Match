@@ -18,7 +18,15 @@ function fxNorm(x) {
   return 'REGEXREPLACE(REGEXREPLACE(SUBSTITUTE(LOWER(' + x + '&""),"&","and"),"[\'’]",""),"[^a-z0-9]","")';
 }
 
-function fxCol(letter) { return letter + FX_ROWS + ':' + letter; }
+/**
+ * "Row 2 to the bottom" of a column. Written with INDEX instead of a plain A2:A so the
+ * start can never slide: inserting a row above row 2 would turn A2:A into A3:A and put
+ * every answer one row above its item.
+ */
+function fxCol(letter, tab) {
+  var col = (tab ? tab + '!' : '') + letter + ':' + letter;
+  return 'INDEX(' + col + ',' + FX_ROWS + '):INDEX(' + col + ',ROWS(' + col + '))';
+}
 function fxHead(title, body) { return '={"' + title + '";' + body + '}'; }
 
 /**
@@ -42,7 +50,7 @@ function fxEnds(c) {
   var v = fxCol(c.valid);
   return fxHead('_ends', 'ARRAYFORMULA(IF(' + v + '="","",IFERROR(LET(v,IF(ISNUMBER(' + v + '),' + v +
     ',DATEVALUE(REGEXREPLACE(LOWER(TRIM(' + v + '&"")),"^(mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?\\s+",""))),' +
-    'IF(v<40000,"?",IF((MONTH(TODAY())>=11)*(MONTH(v)<=2)*(YEAR(v)=YEAR(TODAY())),EDATE(v,12),v))),"?")))');
+    'IF(v<40000,"?",INT(v))),"?")))');
 }
 
 /** Store verdict: ss (Superstore itself), yes, yes? (on the list, not confirmed in store), no, unknown. */
@@ -65,9 +73,9 @@ function fxStatus(c) {
   var ok = 'IF(ends<shop,"Shop early","Matched")';
   var price = c.ss ? 'IF(ISNUMBER(ss),IF(AND(ss>0,best>=ss),"No match",' + ok + '),' + ok + ')' : ok;
   var core = 'IF(OR(NOT(ISNUMBER(best)),sv=""),"Look up",IF(best<=0,"Look up",' +
-    'IF(sv="ss",IF(ISNUMBER(ends),IF(ends<today,"Ad ended","Superstore sale"),"Superstore sale"),' +
-    'IF(NOT(ISNUMBER(ends)),"Needs date",IF(ends<today,"Ad ended",IF(ends>today+45,"Needs date",' +
-    'IF(OR(sv="no",sv="unknown"),"No match",' + price + ')))))))';
+    'IF(sv="ss",IF(ISNUMBER(ends),IF(ends<today-300,"Needs date",IF(ends<today,"Ad ended","Superstore sale")),"Superstore sale"),' +
+    'IF(NOT(ISNUMBER(ends)),"Needs date",IF(ends<today-300,"Needs date",IF(ends<today,"Ad ended",IF(ends>today+45,"Needs date",' +
+    'IF(OR(sv="no",sv="unknown"),"No match",' + price + '))))))))';
   if (c.bought) core = 'IF(bought=TRUE,"Bought",' + core + ')';
   return fxHead('Status', 'LET(today,TODAY(),shop,' + FX_SHOP + ',MAP(' + args.join(',') + ',LAMBDA(' + names.join(',') +
     ',IF(TRIM(item&"")="","",' + core + '))))');
@@ -99,7 +107,8 @@ var FX_WHY = {
   ssSale: 'Superstore\'s own sale price; no match needed.',
   noDate: 'Type the last day of the ad in "Valid until" (e.g. Dec 18).',
   badDate: 'Can\'t read that date. Type it like Dec 18.',
-  farDate: 'That date is more than 6 weeks away. Check the ad\'s last day.'
+  farDate: 'That date is more than 6 weeks away. Check the ad\'s last day.',
+  oldDate: 'That date is long past. If the ad ends next year, type the year too (like Jan 6 2027).'
 };
 
 function fxQuote(s) { return '"' + String(s).replace(/"/g, '""') + '"'; }
@@ -109,7 +118,7 @@ function fxWhyCore(c) {
   var cheaper = c.ss ? ',IF(ISNUMBER(ss),IF(AND(ss>0,best>=ss),"Not cheaper than Superstore ($"&TEXT(ss,"0.00")&").",""),"")' : '';
   return 'IFS(status="Look up",' + fxQuote(FX_WHY.lookup) + ',status="Superstore sale",' + fxQuote(FX_WHY.ssSale) +
     ',status="Ad ended",IF(sv="ss","Superstore sale ended "&TEXT(ends,"ddd mmm d"),"Ad ended "&TEXT(ends,"ddd mmm d")&"."),' +
-    'status="Needs date",IF(ends="?",' + fxQuote(FX_WHY.badDate) + ',IF(ISNUMBER(ends),' + fxQuote(FX_WHY.farDate) + ',' + fxQuote(FX_WHY.noDate) + ')),' +
+    'status="Needs date",IF(ends="?",' + fxQuote(FX_WHY.badDate) + ',IF(ISNUMBER(ends),IF(ends<TODAY(),' + fxQuote(FX_WHY.oldDate) + ',' + fxQuote(FX_WHY.farDate) + '),' + fxQuote(FX_WHY.noDate) + ')),' +
     'status="No match",TEXTJOIN(" ",TRUE,IF(sv="no","Superstore does not match "&TRIM(store&"")&" (Settings).",""),' +
     'IF(sv="unknown",TRIM(store&"")&" is not on your competitor list (Settings). Add it there if Superstore matches it.","")' + cheaper + '),' +
     'TRUE,"")';
@@ -191,8 +200,8 @@ var CHECKOUT_FIRST_ROW = 8; // the list starts here; rows above are the fixed he
  */
 function fxCheckoutList() {
   var L_ = FX_LIST, S_ = FX_STAPLES;
-  var l = function (k) { return 'List!' + fxCol(L_[k]); };
-  var s = function (k) { return 'Staples!' + fxCol(S_[k]); };
+  var l = function (k) { return fxCol(L_[k], 'List'); };
+  var s = function (k) { return fxCol(S_[k], 'Staples'); };
   return '=LET(shop,' + FX_SHOP + ',' +
     'name,ARRAYFORMULA(IF(TRIM(' + l('product') + '&"")="",' + l('item') + ',' + l('product') + ')),' +
     'T,{name,' + l('best') + ',' + l('store') + ',' + l('ends') + ',' + l('savings') + ',' + l('link') + '},' +
@@ -222,7 +231,7 @@ function fxCheckoutTitle() {
 }
 
 function fxCheckoutSummary() {
-  var st = 'List!' + fxCol(FX_LIST.status), sav = 'List!' + fxCol(FX_LIST.savings);
+  var st = fxCol(FX_LIST.status, 'List'), sav = fxCol(FX_LIST.savings, 'List');
   return '=LET(st,' + st + ',n,COUNTIF(st,"Matched")+COUNTIF(st,"Shop early"),' +
     'save,SUMIF(st,"Matched",' + sav + ')+SUMIF(st,"Shop early",' + sav + '),' +
     'todo,COUNTIF(st,"Look up")+COUNTIF(st,"Needs date")+COUNTIF(st,"Pick product"),' +
@@ -239,9 +248,15 @@ function fxCheckoutSummary() {
  */
 function fxCheckoutHealth() {
   var c = FX_LIST, sc = FX_STAPLES;
+  // scripted: columns the add-on fills in itself in Automatic mode, so plain text there is fine.
+  var scripted = {};
+  [c.status, c.savings, c.flag, c.why].forEach(function (x) { scripted[x] = true; });
   var bad = function (tab, letters) {
     return letters.map(function (x) {
-      return 'IF(ISERROR(' + tab + '!' + x + '1),"' + tab + ' tab, cell ' + x + '"&(IFERROR(MATCH(TRUE,ARRAYFORMULA(' + tab + '!' + fxCol(x) + '<>""),0),0)+1),"")';
+      var head = tab + '!' + x + '1';
+      var gone = tab === 'List' && scripted[x] ? 'AND(NOT(auto),NOT(ISFORMULA(' + head + ')))' : 'NOT(ISFORMULA(' + head + '))';
+      return 'IF(' + gone + ',"' + tab + ' tab, heading ' + x + '1",IF(ISERROR(' + head + '),"' + tab + ' tab, cell ' + x +
+        '"&(IFERROR(MATCH(TRUE,ARRAYFORMULA(' + fxCol(x, tab) + '<>""),0),0)+1),""))';
     });
   };
   var cells = bad('List', [c.status, c.searchFlyers, c.searchSs, c.savings, c.flag, c.why, c.ends, c.sv])
@@ -252,14 +267,15 @@ function fxCheckoutHealth() {
     'run,IF(REGEXMATCH(addon,"^PROBLEM"),"PROBLEM","OK"),' +
     'auto,REGEXMATCH(LOWER(IFERROR(' + fxSetting('Flyer lookup') + '&"","")),"^auto"),' +
     'last,IFERROR(DATEVALUE(REGEXEXTRACT(addon,"\\d{4}-\\d{2}-\\d{2}")),0),' +
-    'down,COUNTIF(List!' + fxCol(c.status) + ',"Source down"),' +
+    'down,COUNTIF(' + fxCol(c.status, 'List') + ',"Source down"),' +
     'broken,TEXTJOIN("; ",TRUE,' + cells.join(',') + '),' +
-    'IF(broken<>"","⚠ Don\'t trust this list: something was typed over a formula ("&broken&"). Clear that cell and the list repairs itself.",' +
-    'IF(OR(run="PROBLEM",down>0),"⚠ Don\'t trust this list: a data source is not working (see the Status tab).",' +
+    'IF(broken<>"","⚠ Don\'t trust this list: something was typed over a formula ("&broken&"). Clear that cell and the list repairs itself. For a heading in row 1, use Undo, or run the add-on to put it back.",' +
+    'IF(run="PROBLEM","⚠ Don\'t trust this list: the add-on script has reported a problem (see the Status tab).",' +
+    'IF(down>0,"⚠ Don\'t trust this list: a data source is not working (see the Status tab).",' +
     'IF(AND(auto,last<TODAY()-2),"⚠ Don\'t trust this list: Flyer lookup is set to Automatic, but the add-on script "&' +
     'IF(last=0,"has never run","last ran "&TEXT(last,"ddd mmm d"))&". Set Flyer lookup back to Links only (Settings tab), or run the add-on on a computer.",' +
     'IF(unconf>0,unconf&" store"&IF(unconf=1," is","s are")&" on your match list but not confirmed at your Superstore yet (Settings tab).",' +
-    '"Up to date ✓ This list updates by itself.")))))';
+    '"Up to date ✓ This list updates by itself."))))))';
 }
 
 function fxCheckoutTripNote() {

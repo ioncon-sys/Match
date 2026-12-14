@@ -3,7 +3,7 @@
   "today": "2026-12-13",
   "shopDay": "2026-12-18",
   "confirmed": ["Walmart"],
-  "sheetDates": { "Jan 2": "2026-01-02" },
+  "sheetDates": {},
   "list": [
     ["Look up", "", "", "Tap Search flyers. If the same brand and size is cheaper at a store Superstore matches, type the price, store and the ad's last day here."],
     ["Matched", 8.04, "", ""],
