@@ -8,7 +8,7 @@ var DAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 /** 'YYYY-MM-DD' for a Date (or ISO string) as seen in Vancouver. */
 function ymd(d) {
-  var date = d instanceof Date ? d : new Date(d);
+  var date = isDate_(d) ? d : new Date(d);
   if (isNaN(date.getTime())) return '';
   if (typeof Utilities !== 'undefined' && Utilities.formatDate) return Utilities.formatDate(date, TZ, 'yyyy-MM-dd');
   // en-CA formats as YYYY-MM-DD.
@@ -171,3 +171,6 @@ function percentile(list, p) {
 
 /** Stable key for an item typed by a person: "Corn Flour " -> "corn flour". */
 function itemKey(s) { return norm(s); }
+
+/** True for a date value (works for dates from the sheet as well as ones made in code). */
+function isDate_(v) { return Object.prototype.toString.call(v) === '[object Date]'; }

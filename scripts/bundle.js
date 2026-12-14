@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const src = path.join(__dirname, '..', 'src');
-const order = ['Util.js', 'Match.js', 'Picker.js', 'Sources.js', 'Recipe.js', 'Net.js', 'Sheet.js', 'Run.js', 'Menu.js'];
+const order = ['Util.js', 'Formulas.js', 'Layout.js', 'Match.js', 'Picker.js', 'Sources.js', 'Recipe.js', 'Net.js', 'Sheet.js', 'Run.js', 'Menu.js'];
 const all = fs.readdirSync(src).filter(f => f.endsWith('.js'));
 const missing = all.filter(f => !order.includes(f));
 if (missing.length) throw new Error('Add to bundle order: ' + missing.join(', '));

@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const PURE = ['Util.js', 'Match.js', 'Picker.js', 'Sources.js', 'Recipe.js'];
+const PURE = ['Util.js', 'Formulas.js', 'Layout.js', 'Match.js', 'Picker.js', 'Sources.js', 'Recipe.js'];
 
 module.exports = function load(extra) {
   const ctx = vm.createContext(Object.assign({ console }, extra || {}));

@@ -31,138 +31,227 @@ function okHandler(url) {
 
 function setSetting(env, name, value) {
   const sh = env.ss.getSheetByName('Settings');
-  for (let r = 2; r < 20; r++) if (sh.cell(r, 1).v === name) { sh.cell(r, 2).v = value; return; }
+  for (let r = 2; r < 20; r++) if (sh.peek(r, 1).v === name) { sh.getRange(r, 2).setValue(value); return; }
   throw new Error('no setting ' + name);
 }
+function getSetting(env, name) {
+  const sh = env.ss.getSheetByName('Settings');
+  for (let r = 2; r < 20; r++) if (sh.peek(r, 1).v === name) return sh.getRange(r, 2).getValue();
+  throw new Error('no setting ' + name);
+}
+function confirmStores(env, names) {
+  const sh = env.ss.getSheetByName('Settings');
+  for (let r = 2; r < 60; r++) if (names.includes(sh.peek(r, 1).v)) sh.getRange(r, 3).setValue(true);
+}
 
-// These tests cover the optional Automatic mode (off by default).
-function autoEnv(handler) {
-  const env = makeEnv(handler);
-  env.ctx.ensureTabs_();
-  setSetting(env, 'Flyer lookup', 'Automatic');
+const EVERY_DAY = 'Mon, Tue, Wed, Thu, Fri, Sat, Sun';
+const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver' }).format(new Date());
+function todayPlus(n) { return new Date(Date.parse(todayYmd()) + n * 86400000).toISOString().slice(0, 10); }
+// A date cell, the way the sheet's date picker stores it.
+function dateCell(env, n) { return new env.ss.DateClass(todayPlus(n) + 'T12:00:00-08:00'); }
+// The weekday n days from now, as a Shopping days setting.
+function dayName(n) { return ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date(todayPlus(n) + 'T12:00:00Z').getUTCDay()]; }
+
+// Someone typing into the sheet. "type" fills several cells of a row by column name.
+function typeRow(env, tab, map, row, vals) {
+  const sh = env.ss.getSheetByName(tab);
+  for (const k in vals) sh.getRange(row, map[k] + 1).setValue(vals[k]);
+}
+function cell(env, tab, map, row, name) { return env.ss.getSheetByName(tab).getRange(row, map[name] + 1).getValue(); }
+const listCell = (env, row, name) => cell(env, 'List', env.ctx.L, row, name);
+const stapleCell = (env, row, name) => cell(env, 'Staples', env.ctx.ST, row, name);
+
+function noWeb(url) { throw new Error('links-only mode must not fetch: ' + url); }
+
+/* ---------- Links only mode (the default): the sheet's formulas do the checking ---------- */
+
+function linksEnv() {
+  const env = makeEnv(noWeb);
+  env.ctx.setup();
+  setSetting(env, 'Shopping days', EVERY_DAY);
   return env;
 }
 
-function listCell(env, row, header) {
-  const L = env.ctx.L;
-  return env.ss.getSheetByName('List').cell(row, L[header] + 1);
-}
-
-test('automatic mode, full loop: pick product, match, checkout, history, trip', () => {
-  const env = autoEnv(okHandler);
+test('setup builds every tab, installs the timers and marks the add-on as installed', () => {
+  const env = makeEnv(noWeb);
   const g = env.ctx;
-  g.ensureTabs_();
-  // Shopping day: every day, so the ad valid today counts as "Matched".
-  const settings = env.ss.getSheetByName('Settings');
-  for (let r = 2; r < 15; r++) if (settings.cell(r, 1).v === 'Shopping days') settings.cell(r, 2).v = 'Mon, Tue, Wed, Thu, Fri, Sat, Sun';
-  // Confirm Walmart & Buy-Low in store.
-  for (let r = 2; r < 40; r++) if (['Walmart', 'Buy-Low Foods'].includes(settings.cell(r, 1).v)) settings.cell(r, 3).v = true;
-
+  g.setup();
+  assert.deepStrictEqual(Object.keys(env.ss.sheets).sort(), Object.values(g.TAB).sort());
+  assert.deepStrictEqual(env.triggers.map(t => t.getHandlerFunction()).sort(), ['dailyCheck', 'hourlyNewItems', 'onEditInstalled']);
+  assert.match(getSetting(env, 'Add-on script'), /^Installed ✓ Last ran/);
+  g.setup();
+  assert.strictEqual(env.triggers.length, 3, 'running setup twice does not double the timers');
+  // Every header formula the sheet needs is in place.
   const list = env.ss.getSheetByName('List');
-  list.cell(2, 1).v = 'all purpose flour'; list.cell(2, 2).v = 2;
-  list.cell(3, 1).v = 'unicorn milk'; list.cell(3, 2).v = 1;
-
-  const msg = g.runAll('test');
-  assert.match(msg, /2 item\(s\) checked/);
-  // Robin Hood AP flour shows up in the most flyers, so it's picked without asking (smarter picks).
-  assert.strictEqual(listCell(env, 2, 'status').v, 'Matched', list.dump(14));
-  assert.match(listCell(env, 2, 'product').v, /^Robin Hood All Purpose Flour · 10 kg/);
-  assert.strictEqual(listCell(env, 3, 'status').v, 'Not found');
-  const choices = listCell(env, 2, 'product').dv.list;
-  assert.ok(choices.length >= 2, 'dropdown has alternatives');
-  assert.ok(!choices.some(c => /great value/i.test(c)), 'Walmart house brand never offered: ' + choices.join(' / '));
-  assert.strictEqual(listCell(env, 2, 'best').v, 12.49);
-  assert.strictEqual(listCell(env, 2, 'store').v, 'Buy-Low Foods');
-  assert.match(listCell(env, 2, 'flyer').f, /HYPERLINK\("https:\/\/flipp\.com\/en-ca\/item\/1005"/);
-  // Superstore's own flyer price (13.50) is the shelf price to beat: (13.50 - 12.49) x 2.
-  assert.strictEqual(listCell(env, 2, 'superstore').v, 13.5);
-  assert.strictEqual(listCell(env, 2, 'savings').v, 2.02);
-
-  const checkout = env.ss.getSheetByName('Checkout').dump(6);
-  assert.match(checkout, /Show the cashier/);
-  assert.match(checkout, /Buy-Low Foods/);
-  assert.match(checkout, /Open ad/);
-  assert.match(checkout, /Possible savings this trip: \$2\.02/);
-
-  const history = env.ss.getSheetByName('History');
-  assert.ok(history.getLastRow() > 3, 'prices kept in History');
-  assert.match(history.dump(10), /Buy-Low Foods \| Robin Hood Flour 10 kg \| 12\.49 \| flyer .*\| Yes/);
-  assert.match(history.dump(10), /Save-On-Foods .*\| No \| .*member/);
-
-  // Requests stay light: 1 flyer list + 2 searches + 1 search after the pick.
-  assert.ok(env.fetches.length <= 5, 'requests: ' + env.fetches.length);
-
-  // A product typed by hand into the dropdown cell is remembered and re-checked.
-  list.cell(3, g.L.product + 1).v = 'Five Roses All Purpose Flour 10 kg';
-  list.cell(3, 1).v = 'unicorn milk';
-  g.onEditInstalled({ range: list.getRange(3, g.L.product + 1), value: 'Five Roses All Purpose Flour 10 kg' });
-  assert.strictEqual(g.loadProducts_()['unicorn milk'].locked, true);
-  assert.strictEqual(listCell(env, 3, 'status').v, 'No match', list.dump(14));
-
-  // Trip: tick Bought, record.
-  list.cell(2, g.L.bought + 1).v = true;
-  const tripMsg = g.recordTrip_();
-  assert.match(tripMsg, /\$2\.02 saved/);
-  assert.strictEqual(env.ss.getSheetByName('List').cell(2, 1).v, 'unicorn milk');
-  assert.strictEqual(env.ss.getSheetByName('Trips').cell(2, 4).v, 2.02);
+  Object.keys(g.listFormulas()).forEach(letter => assert.ok(list.getRange(letter + '1').getFormula(), 'List ' + letter + '1'));
+  assert.strictEqual(env.fetches.length, 0);
 });
 
-test('shopping-day flag moves early-ending ads to "Shop early"', () => {
-  const env = autoEnv(okHandler);
+test('links only: the add-on never writes into a formula column', () => {
+  const env = linksEnv();
   const g = env.ctx;
-  g.ensureTabs_();
-  // Pre-choose the product, and shop only 4 days from now (after Buy-Low's ad ends).
+  typeRow(env, 'List', g.L, 2, { item: 'flour', qty: 2, staple: true, superstore: 15.49, best: 12.49, store: 'Walmart', valid: dateCell(env, 3), flyer: 'https://flipp.com/en-ca/item/123' });
+  typeRow(env, 'List', g.L, 3, { item: 'eggs' });
+  g.runAll('test');
+  g.hourlyNewItems();
+  g.dailyCheck();
+  const list = env.ss.getSheetByName('List'), staples = env.ss.getSheetByName('Staples');
+  // In the stand-in, as in Google Sheets, a value written into a formula column turns its heading into #REF!.
+  Object.keys(g.listFormulas()).forEach(letter => assert.notStrictEqual(list.getRange(letter + '1').getValue(), '#REF!', 'List ' + letter));
+  Object.keys(g.stapleFormulas()).forEach(letter => assert.notStrictEqual(staples.getRange(letter + '1').getValue(), '#REF!', 'Staples ' + letter));
+  assert.strictEqual(listCell(env, 2, 'status'), 'Matched');
+  assert.strictEqual(listCell(env, 3, 'status'), 'Look up');
+  assert.strictEqual(env.fetches.length, 0);
+  assert.match(env.ss.getSheetByName('Status').dump(4), /Sheet formulas \| OK/);
+});
+
+test('links only: product and Superstore price are remembered for next time', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  const list = env.ss.getSheetByName('List');
+  typeRow(env, 'List', g.L, 2, { item: 'flour', qty: 1, product: 'Robin Hood All Purpose Flour 10 kg', superstore: 15.49 });
+  g.onEditInstalled({ range: list.getRange(2, g.L.superstore + 1), value: '15.49' });
+  assert.strictEqual(g.loadProducts_().flour.ssPrice, 15.49);
+  assert.strictEqual(g.loadProducts_().flour.chosen, 'Robin Hood All Purpose Flour 10 kg');
+
+  // Weeks later (the old row is long gone) the item is added again: both are filled in, with a note saying where the price came from.
+  list.getRange(2, 1, 1, g.L.superstore + 1).clearContent();
+  typeRow(env, 'List', g.L, 5, { item: 'Flour' });
+  g.onEditInstalled({ range: list.getRange(5, 1), value: 'Flour' });
+  assert.strictEqual(listCell(env, 5, 'qty'), 1);
+  assert.strictEqual(listCell(env, 5, 'product'), 'Robin Hood All Purpose Flour 10 kg');
+  assert.strictEqual(listCell(env, 5, 'superstore'), 15.49);
+  assert.match(list.getRange(5, g.L.superstore + 1).getNote(), /Remembered from/);
+  assert.match(listCell(env, 5, 'searchFlyers'), /Robin%20Hood%20All%20Purpose%20Flour%2010%20kg/);
+
+  // Emptying a remembered cell means "forget it": it is not filled in again.
+  list.getRange(5, g.L.superstore + 1).setValue('');
+  g.onEditInstalled({ range: list.getRange(5, g.L.superstore + 1) });
+  assert.strictEqual(listCell(env, 5, 'superstore'), '');
+  assert.strictEqual(list.getRange(5, g.L.superstore + 1).getNote(), '');
+
+  // A price older than 45 days is not trusted.
   const products = g.loadProducts_();
-  const p = g.newProduct_('flour');
-  g.applyCandidate_(p, { name: 'Robin Hood All Purpose Flour', brand: 'Robin Hood', sizeText: '10 kg', size: g.parseSizes('10 kg')[0] });
-  products.flour = p; g.saveProducts_(products);
-  const settings = env.ss.getSheetByName('Settings');
-  const inFour = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][(new Date().getDay() + 4) % 7];
-  for (let r = 2; r < 15; r++) if (settings.cell(r, 1).v === 'Shopping days') settings.cell(r, 2).v = inFour;
-  env.ss.getSheetByName('List').cell(2, 1).v = 'flour';
+  products.flour.ssPrice = 15.49;
+  products.flour.ssChecked = new Date(Date.now() - 60 * 86400000);
+  g.saveProducts_(products);
   g.runAll('test');
-  assert.strictEqual(listCell(env, 2, 'status').v, 'Shop early', env.ss.getSheetByName('List').dump(14));
-  assert.match(listCell(env, 2, 'flag').v, /before your .* trip/);
-  assert.match(env.ss.getSheetByName('Checkout').dump(6), /Shop early/);
+  assert.strictEqual(listCell(env, 5, 'superstore'), '');
+  assert.strictEqual(env.fetches.length, 0);
 });
 
-test('a broken source shows "Source down", blanks prices and emails once', () => {
-  const env = autoEnv(url => url.includes('/flyers?') ? jsonResponse(flyers) : jsonResponse('<html>blocked</html>'));
+test('links only: typed deals go to History once, and price history shows on the List', () => {
+  const env = linksEnv();
   const g = env.ctx;
-  g.ensureTabs_();
-  env.ss.getSheetByName('List').cell(2, 1).v = 'flour';
+  confirmStores(env, ['Walmart']);
+  typeRow(env, 'List', g.L, 2, { item: 'flour', qty: 1, product: 'Robin Hood AP Flour 10 kg', superstore: 15.49, best: 12.49, store: 'Walmart', valid: dateCell(env, 3) });
+  typeRow(env, 'List', g.L, 3, { item: 'ketchup', superstore: 7.49, best: 4.97, store: 'Costco', valid: dateCell(env, 3) });
+  typeRow(env, 'List', g.L, 4, { item: 'rice', superstore: 14.99, best: 12.29, store: 'Save-On-Foods', valid: dateCell(env, -1) });
   g.runAll('test');
-  assert.strictEqual(listCell(env, 2, 'status').v, 'Source down');
-  assert.strictEqual(listCell(env, 2, 'best').v, '');
-  assert.match(listCell(env, 2, 'why').v, /not data/);
-  assert.match(env.ss.getSheetByName('Checkout').dump(6), /Don't trust this list/);
-  assert.strictEqual(env.mails.length, 1);
   g.runAll('again');
-  assert.strictEqual(env.mails.length, 1, 'only one problem email per day');
-  assert.match(env.ss.getSheetByName('Status').dump(4), /PROBLEM/);
+  const history = env.ss.getSheetByName('History').dump(11);
+  assert.strictEqual((history.match(/typed: Robin Hood AP Flour 10 kg/g) || []).length, 1, history);
+  assert.match(history, /flour \| Walmart \| typed: Robin Hood AP Flour 10 kg \| 12\.49 \| flyer \|  \| \d{4}-\d\d-\d\d \| Yes/);
+  assert.match(history, /ketchup \| Costco \| typed: ketchup \| 4\.97 \| flyer .* \| No \| Superstore does not match Costco/);
+  assert.match(history, /flour \| Real Canadian Superstore \| regular shelf price \| 15\.49 \| superstore shelf/);
+  assert.ok(!/rice \| Save-On-Foods/.test(history), 'an ad that already ended is not recorded');
+  assert.strictEqual(listCell(env, 2, 'hist'), '', 'one price is not a history yet');
+
+  // Earlier weeks: flour was seen at 13.99, 14.49, 13.49 and 16.00. 12.49 is now the lowest of five.
+  const h = env.ss.getSheetByName('History');
+  [13.99, 14.49, 13.49, 16.0].forEach((price, i) => h.appendRow([new Date(Date.now() - (i + 1) * 7 * 86400000), 'flour', 'Safeway',
+    'typed: flour', price, 'flyer', '', todayPlus(-7 * i - 1), 'Yes', '', 'old-' + i]));
+  g.runAll('third');
+  assert.strictEqual(listCell(env, 2, 'hist'), 'Lowest seen $12.49, usually $13.99 (5 prices, 12 weeks). This is a low price.');
+  assert.strictEqual(listCell(env, 3, 'hist'), '');
 });
 
-test('staples alert by email when under target, once per ad', () => {
-  const env = autoEnv(okHandler);
+test('links only: staples get the deal from the List, a history-based "Low?", and one email per ad', () => {
+  const env = linksEnv();
   const g = env.ctx;
-  g.ensureTabs_();
-  const products = g.loadProducts_();
-  const p = g.newProduct_('flour');
-  g.applyCandidate_(p, { name: 'Robin Hood All Purpose Flour', brand: 'Robin Hood', sizeText: '10 kg', size: g.parseSizes('10 kg')[0] });
-  products.flour = p; g.saveProducts_(products);
+  setSetting(env, 'Shopping days', dayName(4));
+  setSetting(env, 'Alert emails', 'a@example.com, b@example.com');
+  const list = env.ss.getSheetByName('List');
+  typeRow(env, 'List', g.L, 2, { item: 'coffee', qty: 1, staple: true, product: 'Kicking Horse 454 g', superstore: 19.99, best: 12.99,
+    store: 'Safeway', valid: dateCell(env, 2), flyer: 'https://flipp.com/en-ca/item/77' });
+  g.onEditInstalled({ range: list.getRange(2, g.L.staple + 1), value: 'TRUE' });
+
+  assert.strictEqual(listCell(env, 2, 'status'), 'Shop early');
+  assert.match(listCell(env, 2, 'flag'), /before your .* trip/);
+  assert.strictEqual(stapleCell(env, 2, 'item'), 'coffee');
+  assert.strictEqual(stapleCell(env, 2, 'product'), 'Kicking Horse 454 g');
+  assert.strictEqual(stapleCell(env, 2, 'best'), 12.99);
+  assert.strictEqual(stapleCell(env, 2, 'store'), 'Safeway');
+  assert.strictEqual(g.ymd(stapleCell(env, 2, 'valid')), todayPlus(2));
+  assert.strictEqual(stapleCell(env, 2, 'status'), 'Shop early');
+  assert.match(stapleCell(env, 2, 'alert'), /Type a target price/);
+  assert.strictEqual(env.mails.length, 0);
+
   const staples = env.ss.getSheetByName('Staples');
-  staples.cell(2, 1).v = 'flour'; staples.cell(2, 2).v = 13;
-  const settings = env.ss.getSheetByName('Settings');
-  for (let r = 2; r < 15; r++) if (settings.cell(r, 1).v === 'Shopping days') settings.cell(r, 2).v = 'Mon, Tue, Wed, Thu, Fri, Sat, Sun';
-  g.runAll('test');
-  assert.match(staples.cell(2, 10).v, /GOOD PRICE: \$12\.49 at Buy-Low Foods/);
+  staples.getRange(2, g.ST.target + 1).setValue(13);
+  g.onEditInstalled({ range: staples.getRange(2, g.ST.target + 1), value: '13' });
+  assert.match(stapleCell(env, 2, 'alert'), /^GOOD PRICE: \$12\.99 at Safeway until .* \(at or under your \$13\.00 target\)$/);
   assert.strictEqual(env.mails.length, 1);
-  assert.match(env.mails[0].subject, /staples on sale/);
+  assert.strictEqual(env.mails[0].to, 'a@example.com, b@example.com');
+  assert.match(env.mails[0].body, /coffee: GOOD PRICE: \$12\.99 at Safeway[\s\S]*https:\/\/flipp\.com\/en-ca\/item\/77/);
   g.runAll('again');
+  g.hourlyNewItems();
   assert.strictEqual(env.mails.length, 1, 'no repeat email for the same ad');
+
+  // A better price next: a new email.
+  typeRow(env, 'Staples', g.ST, 2, { best: 11.49, store: 'Walmart', valid: dateCell(env, 5) });
+  g.onEditInstalled({ range: staples.getRange(2, g.ST.best + 1), value: '11.49' });
+  assert.strictEqual(env.mails.length, 2);
+  assert.strictEqual(stapleCell(env, 2, 'lowSeen'), 11.49);
+  assert.strictEqual(env.fetches.length, 0);
 });
 
-test('recipe import adds new ingredients, skips pantry and duplicates', () => {
+test('links only: something typed over a formula column is repaired on the next run', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  const list = env.ss.getSheetByName('List');
+  typeRow(env, 'List', g.L, 2, { item: 'flour' });
+  typeRow(env, 'List', g.L, 3, { item: 'eggs' });
+  list.getRange(3, g.L.status + 1).setValue('oops');            // typed into the Status column
+  assert.strictEqual(list.getRange('F1').getValue(), '#REF!');
+  assert.strictEqual(listCell(env, 2, 'status'), '', 'the whole column is blank while it is blocked');
+  list.getRange('N1').setValue('Savings');                       // a heading formula replaced by text
+  const msg = g.runAll('test');
+  assert.match(msg, /Repaired List column F, List column N/);
+  assert.strictEqual(listCell(env, 2, 'status'), 'Look up');
+  assert.strictEqual(listCell(env, 3, 'status'), 'Look up');
+  assert.ok(list.getRange('N1').getFormula());
+});
+
+test('record trip: tallies savings, removes bought rows, keeps the List the same size', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  const list = env.ss.getSheetByName('List');
+  const rowsBefore = list.getMaxRows();
+  typeRow(env, 'List', g.L, 2, { item: 'flour', qty: 6, superstore: 15.49, best: 12.49, store: 'Walmart', valid: dateCell(env, 3), bought: true });
+  typeRow(env, 'List', g.L, 3, { item: 'eggs', qty: 1 });
+  typeRow(env, 'List', g.L, 4, { item: 'coffee', qty: 1, superstore: 19.99, best: 12.99, store: 'Safeway', valid: dateCell(env, -2), bought: true });
+  typeRow(env, 'List', g.L, 5, { item: 'ketchup', qty: 1, superstore: 7.49, best: 4.97, store: 'Costco', valid: dateCell(env, 3), bought: true });
+  assert.strictEqual(listCell(env, 2, 'status'), 'Bought');
+
+  const checkout = env.ss.getSheetByName('Checkout');
+  checkout.getRange(5, 2).setValue(true);
+  g.onEditInstalled({ range: checkout.getRange(5, 2), value: 'TRUE' });
+  assert.strictEqual(checkout.getRange(5, 2).getValue(), false, 'the tick-box resets');
+
+  // flour: (15.49 - 12.49) x 4 (limit) = 12.00. coffee: the ad ended 2 days ago but was live when bought = 7.00. ketchup: Costco never counts.
+  const trips = env.ss.getSheetByName('Trips');
+  assert.deepStrictEqual(trips.getRange(2, 2, 1, 3).getValues()[0], [3, 2, 19]);
+  assert.strictEqual(listCell(env, 2, 'item'), 'eggs');
+  assert.strictEqual(listCell(env, 3, 'item'), '');
+  assert.strictEqual(list.getMaxRows(), rowsBefore);
+  assert.strictEqual(list.getRange(rowsBefore, g.L.bought + 1).getDataValidation(), 'checkbox', 'new rows have tick-boxes');
+  assert.match(g.recordTrip_(), /Tick "Bought"/);
+});
+
+/* ---------- Recipes ---------- */
+
+test('recipe import adds new ingredients to the first empty rows, skips pantry and duplicates', () => {
   const env = makeEnv((url, params) => {
     if (url.includes('anthropic')) {
       const body = JSON.parse(params.payload);
@@ -173,123 +262,148 @@ test('recipe import adds new ingredients, skips pantry and duplicates', () => {
           { item: 'Chicken drumsticks', qty: 1, note: '1 kg', pantry: false },
           { item: 'salt', qty: 1, note: '', pantry: true },
           { item: 'cabbage', qty: 1, note: '', pantry: false },
+          { item: 'Green onions', qty: 2, note: '', pantry: false },
           { item: 'cooking oil', qty: 1, note: '', pantry: false }] }) }] });
     }
-    return okHandler(url);
+    throw new Error('unexpected url ' + url);
   });
   const g = env.ctx;
-  g.ensureTabs_();
+  g.setup();
   env.props.ANTHROPIC_API_KEY = 'sk-ant-test';
-  env.ss.getSheetByName('List').cell(2, 1).v = 'cabbage';
-  env.ss.getSheetByName('Recipe').cell(4, 1).v = 'Sunday: chicken drumsticks, cabbage, egg drop soup';
+  typeRow(env, 'List', g.L, 2, { item: 'cabbage' });
+  typeRow(env, 'List', g.L, 4, { item: 'milk' });
+  env.ss.getSheetByName('Recipe').getRange(4, 1).setValue('Sunday: chicken drumsticks, cabbage, green onions, egg drop soup');
   const msg = g.addRecipe_();
-  assert.match(msg, /1 ingredient/);
-  assert.strictEqual(env.ss.getSheetByName('List').cell(3, 1).v, 'chicken drumsticks');
-  assert.match(env.ss.getSheetByName('Recipe').cell(7, 1).v, /Skipped: salt \(always have\), cabbage \(already on list\), cooking oil \(always have\)/);
+  assert.match(msg, /2 ingredient/);
+  assert.strictEqual(listCell(env, 3, 'item'), 'chicken drumsticks');
+  assert.strictEqual(listCell(env, 4, 'item'), 'milk', 'an existing row is not written over');
+  assert.strictEqual(listCell(env, 5, 'item'), 'green onions');
+  assert.strictEqual(listCell(env, 5, 'qty'), 2);
+  assert.strictEqual(listCell(env, 5, 'status'), 'Look up');
+  assert.match(env.ss.getSheetByName('Recipe').getRange(7, 1).getValue(), /Skipped: salt \(always have\), cabbage \(already on list\), cooking oil \(always have\)/);
 });
 
 test('recipe without a key explains what to do', () => {
-  const env = makeEnv(okHandler);
+  const env = makeEnv(noWeb);
   const g = env.ctx;
-  g.ensureTabs_();
-  env.ss.getSheetByName('Recipe').cell(4, 1).v = 'pancakes';
+  g.setup();
+  env.ss.getSheetByName('Recipe').getRange(4, 1).setValue('pancakes');
   assert.match(g.addRecipe_(), /No Claude API key/);
 });
 
-// ---------- Links only mode (the default) ----------
+/* ---------- Automatic mode (opt-in, off by default): the script reads the flyers ---------- */
 
-function todayPlus(n) {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver' }).format(new Date());
-  return new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10);
-}
-
-function noWeb(url) { throw new Error('links-only mode must not fetch: ' + url); }
-
-function linksEnv() {
-  const env = makeEnv(noWeb);
+function autoEnv(handler) {
+  const env = makeEnv(handler);
   env.ctx.ensureTabs_();
-  setSetting(env, 'Shopping days', 'Mon, Tue, Wed, Thu, Fri, Sat, Sun');
+  setSetting(env, 'Flyer lookup', 'Automatic');
   return env;
 }
 
-test('links only: new item gets search links and makes no web requests', () => {
-  const env = linksEnv();
+test('automatic mode, full loop: pick product, match, history, trip', () => {
+  const env = autoEnv(okHandler);
   const g = env.ctx;
+  setSetting(env, 'Shopping days', EVERY_DAY);
+  confirmStores(env, ['Walmart', 'Buy-Low Foods']);
+  typeRow(env, 'List', g.L, 2, { item: 'all purpose flour', qty: 2 });
+  typeRow(env, 'List', g.L, 3, { item: 'unicorn milk', qty: 1 });
   const list = env.ss.getSheetByName('List');
-  list.cell(2, 1).v = 'corn flour';
-  g.onEditInstalled({ range: list.getRange(2, 1), value: 'corn flour' });
-  assert.strictEqual(listCell(env, 2, 'status').v, 'Look up');
-  assert.strictEqual(listCell(env, 2, 'searchFlyers').f, '=HYPERLINK("https://flipp.com/search/corn%20flour?postal_code=V5M2E9","Search flyers")');
-  assert.match(listCell(env, 2, 'searchSs').f, /realcanadiansuperstore\.ca\/search\?search-bar=corn%20flour/);
-  assert.strictEqual(listCell(env, 2, 'qty').v, 1);
-  assert.strictEqual(env.fetches.length, 0);
-  assert.match(env.ss.getSheetByName('Checkout').dump(6), /1 item\(s\) not looked up yet/);
-  assert.match(env.ss.getSheetByName('Status').dump(4), /Flyer lookup \| OK/);
+
+  const msg = g.runAll('test');
+  assert.match(msg, /2 item\(s\) checked/);
+  // In this mode the script fills in Status, Savings, Flag and Why, so those headings are plain text...
+  ['F', 'N', 'O', 'P'].forEach(c => assert.strictEqual(list.getRange(c + '1').getFormula(), '', c + '1'));
+  // ...and the search links and working columns are still the sheet's own formulas.
+  ['G', 'H', 'R', 'S'].forEach(c => assert.ok(list.getRange(c + '1').getFormula(), c + '1'));
+
+  // Robin Hood AP flour shows up in the most flyers, so it's picked without asking (smarter picks).
+  assert.strictEqual(listCell(env, 2, 'status'), 'Matched', list.dump(17));
+  assert.match(listCell(env, 2, 'product'), /^Robin Hood All Purpose Flour · 10 kg/);
+  assert.strictEqual(listCell(env, 3, 'status'), 'Not found');
+  const choices = list.getRange(2, g.L.product + 1).getDataValidation().list;
+  assert.ok(choices.length >= 2, 'dropdown has alternatives');
+  assert.ok(!choices.some(c => /great value/i.test(c)), 'Walmart house brand never offered: ' + choices.join(' / '));
+  assert.strictEqual(listCell(env, 2, 'best'), 12.49);
+  assert.strictEqual(listCell(env, 2, 'store'), 'Buy-Low Foods');
+  assert.strictEqual(listCell(env, 2, 'flyer'), 'https://flipp.com/en-ca/item/1005');
+  assert.ok(listCell(env, 2, 'valid') instanceof env.ss.DateClass, 'Valid until is a real date, as the cell requires');
+  // Superstore's own flyer price (13.50) is the shelf price to beat: (13.50 - 12.49) x 2.
+  assert.strictEqual(listCell(env, 2, 'superstore'), 13.5);
+  assert.strictEqual(listCell(env, 2, 'savings'), 2.02);
+  assert.strictEqual(listCell(env, 2, 'sv'), 'yes');
+
+  const history = env.ss.getSheetByName('History');
+  assert.ok(history.getLastRow() > 3, 'prices kept in History');
+  assert.match(history.dump(10), /Buy-Low Foods \| Robin Hood Flour 10 kg \| 12\.49 \| flyer .*\| Yes/);
+  assert.match(history.dump(10), /Save-On-Foods .*\| No \| .*member/);
+
+  // Requests stay light: 1 flyer list + 2 searches.
+  assert.ok(env.fetches.length <= 5, 'requests: ' + env.fetches.length);
+
+  // A product typed by hand into the dropdown cell is remembered and re-checked.
+  list.getRange(3, g.L.product + 1).setValue('Five Roses All Purpose Flour 10 kg');
+  g.onEditInstalled({ range: list.getRange(3, g.L.product + 1), value: 'Five Roses All Purpose Flour 10 kg' });
+  assert.strictEqual(g.loadProducts_()['unicorn milk'].locked, true);
+  assert.strictEqual(listCell(env, 3, 'status'), 'No match', list.dump(17));
+
+  // Trip: tick Bought, record.
+  list.getRange(2, g.L.bought + 1).setValue(true);
+  assert.match(g.recordTrip_(), /\$2\.02 saved/);
+  assert.strictEqual(listCell(env, 2, 'item'), 'unicorn milk');
+  assert.strictEqual(env.ss.getSheetByName('Trips').getRange(2, 4).getValue(), 2.02);
+
+  // Back to Links only: the formulas take over again and still agree.
+  setSetting(env, 'Flyer lookup', 'Links only');
+  g.runAll('back');
+  ['F', 'N', 'O', 'P'].forEach(c => assert.ok(list.getRange(c + '1').getFormula(), c + '1 formula restored'));
+  assert.strictEqual(listCell(env, 2, 'status'), 'Look up', 'unicorn milk has no deal typed');
 });
 
-test('links only: a typed deal is checked against the rules', () => {
-  const env = linksEnv();
+test('automatic mode: shopping-day flag moves early-ending ads to "Shop early"', () => {
+  const env = autoEnv(okHandler);
   const g = env.ctx;
-  const list = env.ss.getSheetByName('List');
-  const L = g.L;
-  const type = (row, vals) => { for (const k in vals) list.cell(row, L[k] + 1).v = vals[k]; };
-
-  type(2, { item: 'flour', qty: 6, product: 'Robin Hood All Purpose Flour 10 kg', superstore: 15.49, best: 12.49, store: 'Walmart',
-    valid: todayPlus(3), flyer: 'https://flipp.com/en-ca/item/123' });
-  type(3, { item: 'ketchup', qty: 1, superstore: 7.49, best: 4.97, store: 'Costco', valid: todayPlus(3) });
-  type(4, { item: 'mayo', qty: 1, superstore: 6.49, best: 6.99, store: 'Safeway', valid: todayPlus(3) });
-  type(5, { item: 'rice', qty: 1, superstore: 14.99, best: 12.29, store: 'Save-On-Foods', valid: todayPlus(-1) });
-  type(6, { item: 'butter', qty: 1, best: 4.99, store: 'Bobs Corner Shop', valid: todayPlus(2) });
-  type(7, { item: 'eggs', qty: 1, best: 3.99, store: 'Walmart' });
+  // Pre-choose the product, and shop only 4 days from now (after Buy-Low's ad ends).
+  const products = g.loadProducts_();
+  const p = g.newProduct_('flour');
+  g.applyCandidate_(p, { name: 'Robin Hood All Purpose Flour', brand: 'Robin Hood', sizeText: '10 kg', size: g.parseSizes('10 kg')[0] });
+  products.flour = p; g.saveProducts_(products);
+  setSetting(env, 'Shopping days', dayName(4));
+  typeRow(env, 'List', g.L, 2, { item: 'flour' });
   g.runAll('test');
-
-  assert.strictEqual(listCell(env, 2, 'status').v, 'Matched', list.dump(17));
-  assert.strictEqual(listCell(env, 2, 'savings').v, 12); // (15.49 - 12.49) x 4, capped
-  assert.match(listCell(env, 2, 'flag').v, /limit is 4/);
-  assert.match(listCell(env, 2, 'flag').v, /Walmart not yet confirmed/);
-  assert.match(listCell(env, 2, 'searchFlyers').f, /Robin%20Hood%20All%20Purpose%20Flour%2010%20kg/);
-  assert.strictEqual(listCell(env, 3, 'status').v, 'No match');
-  assert.match(listCell(env, 3, 'why').v, /does not match Costco/);
-  assert.match(listCell(env, 4, 'why').v, /Not cheaper/);
-  assert.strictEqual(listCell(env, 5, 'status').v, 'Ad ended');
-  assert.match(listCell(env, 6, 'why').v, /not on your competitor list/);
-  assert.strictEqual(listCell(env, 7, 'status').v, 'Needs date');
-
-  const checkout = env.ss.getSheetByName('Checkout').dump(6);
-  assert.match(checkout, /Robin Hood All Purpose Flour 10 kg \| 12\.49 \| Walmart/);
-  assert.match(checkout, /https:\/\/flipp\.com\/en-ca\/item\/123/);
-  assert.ok(!/Costco/.test(checkout));
-  assert.match(checkout, /Possible savings this trip: \$12\.00/);
-  assert.match(env.ss.getSheetByName('History').dump(11), /flour \| Walmart \| typed: Robin Hood All Purpose Flour 10 kg \| 12\.49 \| flyer .* Yes/);
-  assert.strictEqual(env.fetches.length, 0);
-
-  // The Superstore price is remembered for the next time the item is added.
-  assert.strictEqual(g.loadProducts_().flour.ssPrice, 15.49);
-  type(8, { item: 'Flour', qty: 1 });
-  g.runAll('again');
-  assert.strictEqual(listCell(env, 8, 'superstore').v, 15.49);
-  assert.strictEqual(listCell(env, 8, 'product').v, '');
-  assert.match(listCell(env, 8, 'searchFlyers').f, /Robin%20Hood/);
+  assert.strictEqual(listCell(env, 2, 'status'), 'Shop early', env.ss.getSheetByName('List').dump(17));
+  assert.match(listCell(env, 2, 'flag'), /before your .* trip/);
 });
 
-test('links only: shopping-day flag and staple alert from a typed deal', () => {
-  const env = linksEnv();
+test('automatic mode: a broken source shows "Source down", blanks prices, flags the sheet and emails once', () => {
+  const env = autoEnv(url => url.includes('/flyers?') ? jsonResponse(flyers) : jsonResponse('<html>blocked</html>'));
   const g = env.ctx;
-  const inFour = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][(new Date(todayPlus(4) + 'T12:00:00Z').getUTCDay())];
-  setSetting(env, 'Shopping days', inFour);
-  const list = env.ss.getSheetByName('List');
-  const L = g.L;
-  const vals = { item: 'coffee', qty: 1, staple: true, superstore: 19.99, best: 12.99, store: 'Safeway', valid: todayPlus(2) };
-  for (const k in vals) list.cell(2, L[k] + 1).v = vals[k];
-  const staples = env.ss.getSheetByName('Staples');
+  typeRow(env, 'List', g.L, 2, { item: 'flour' });
   g.runAll('test');
-  assert.strictEqual(listCell(env, 2, 'status').v, 'Shop early');
-  assert.match(listCell(env, 2, 'flag').v, /before your .* trip/);
-  assert.match(env.ss.getSheetByName('Checkout').dump(6), /Shop early/);
-  assert.strictEqual(staples.cell(2, 1).v, 'coffee');
-  staples.cell(2, 2).v = 13; // target
-  g.runAll('again');
-  assert.match(staples.cell(2, 10).v, /GOOD PRICE: \$12\.99 at Safeway/);
-  assert.match(staples.cell(2, 12).f, /flipp\.com\/search\/coffee/);
+  assert.strictEqual(listCell(env, 2, 'status'), 'Source down');
+  assert.strictEqual(listCell(env, 2, 'best'), '');
+  assert.match(listCell(env, 2, 'why'), /not data/);
+  assert.match(getSetting(env, 'Add-on script'), /^PROBLEM: /, 'the Checkout tab reads this and shows "Don\'t trust this list"');
   assert.strictEqual(env.mails.length, 1);
+  g.runAll('again');
+  assert.strictEqual(env.mails.length, 1, 'only one problem email per day');
+  assert.match(env.ss.getSheetByName('Status').dump(4), /PROBLEM/);
+});
+
+test('automatic mode: staples are checked each run and alert by email once per ad', () => {
+  const env = autoEnv(okHandler);
+  const g = env.ctx;
+  const products = g.loadProducts_();
+  const p = g.newProduct_('flour');
+  g.applyCandidate_(p, { name: 'Robin Hood All Purpose Flour', brand: 'Robin Hood', sizeText: '10 kg', size: g.parseSizes('10 kg')[0] });
+  products.flour = p; g.saveProducts_(products);
+  typeRow(env, 'Staples', g.ST, 2, { item: 'flour', target: 13 });
+  setSetting(env, 'Shopping days', EVERY_DAY);
+  g.runAll('test');
+  assert.strictEqual(stapleCell(env, 2, 'best'), 12.49);
+  assert.match(stapleCell(env, 2, 'alert'), /GOOD PRICE: \$12\.49 at Buy-Low Foods/);
+  assert.strictEqual(stapleCell(env, 2, 'link'), 'https://flipp.com/en-ca/item/1005');
+  assert.strictEqual(env.mails.length, 1);
+  assert.match(env.mails[0].subject, /staples on sale/);
+  g.runAll('again');
+  assert.strictEqual(env.mails.length, 1, 'no repeat email for the same ad');
 });

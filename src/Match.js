@@ -116,7 +116,7 @@ function storeAllowed(store, competitors) {
 }
 
 function isSuperstore(store) {
-  return /real\s*canadian\s*superstore|^superstore$/.test(norm(store));
+  return norm(store).replace(/ /g, '').indexOf('superstore') >= 0;
 }
 
 /**
@@ -214,32 +214,56 @@ function whyNoMatch(considered) {
 }
 
 /* ---------- Deals a person typed in (Links only mode) ---------- */
+// These functions are the plain-JavaScript twin of the sheet formulas in Formulas.js.
+// test/formulas.test.js checks they agree with results recorded from a real Google Sheet.
 
 /** A typed date ("Dec 18", "2026-12-18", or a date cell) -> 'YYYY-MM-DD', or '' if unreadable. */
 function parseTypedDate(v, today) {
-  if (v instanceof Date) return ymd(v);
-  var t = String(v || '').trim().toLowerCase();
-  if (!t) return '';
-  var iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
-  if (iso) return iso[1] + '-' + ('0' + iso[2]).slice(-2) + '-' + ('0' + iso[3]).slice(-2);
-  var months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-  var m = /^(?:[a-z]{3,9},?\s+)?([a-z]{3})[a-z]*\.?\s+(\d{1,2})$/.exec(t) || null;
-  var mi = m ? months.indexOf(m[1]) : -1, day = m ? Number(m[2]) : 0;
-  if (!m) {
-    var dm = /^(\d{1,2})\s+([a-z]{3})[a-z]*$/.exec(t);
-    if (dm) { mi = months.indexOf(dm[2]); day = Number(dm[1]); }
+  var out = '';
+  if (isDate_(v)) {
+    out = ymd(v);
+  } else {
+    var t = String(v || '').trim().toLowerCase().replace(/^(mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?\s+/, '');
+    if (!t) return '';
+    var iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+    if (iso) return iso[1] + '-' + ('0' + iso[2]).slice(-2) + '-' + ('0' + iso[3]).slice(-2);
+    var months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    var m = /^([a-z]{3})[a-z]*\.?\s+(\d{1,2})$/.exec(t);
+    var mi = m ? months.indexOf(m[1]) : -1, day = m ? Number(m[2]) : 0;
+    if (!m) {
+      var dm = /^(\d{1,2})\s+([a-z]{3})[a-z]*$/.exec(t);
+      if (dm) { mi = months.indexOf(dm[2]); day = Number(dm[1]); }
+    }
+    if (mi < 0 || day < 1 || day > 31) return '';
+    out = String(today).slice(0, 4) + '-' + ('0' + (mi + 1)).slice(-2) + '-' + ('0' + day).slice(-2);
   }
-  if (mi < 0 || day < 1 || day > 31) return '';
-  var year = Number(String(today).slice(0, 4));
-  var out = year + '-' + ('0' + (mi + 1)).slice(-2) + '-' + ('0' + day).slice(-2);
-  // "Jan 2" typed in late December means next year.
-  if (out < addDays(today, -60)) out = (year + 1) + out.slice(4);
+  // "Jan 2" typed in November or December means next year (Sheets fills in this year).
+  var y = Number(String(today).slice(0, 4)), tm = Number(String(today).slice(5, 7));
+  if (tm >= 11 && Number(out.slice(5, 7)) <= 2 && Number(out.slice(0, 4)) === y) out = (y + 1) + out.slice(4);
   return out;
 }
 
 /**
+ * Where a store stands: 'ss' (Superstore itself), 'yes', 'yes?' (on the match list but not
+ * confirmed in store), 'no', 'unknown', or '' for a blank. First competitor that fits wins.
+ */
+function storeKey(name) { return norm(name).replace(/[ .]/g, ''); }
+
+function storeVerdict(store, competitors) {
+  var s = storeKey(store);
+  if (!s) return '';
+  if (s.indexOf('superstore') >= 0) return 'ss';
+  for (var i = 0; i < (competitors || []).length; i++) {
+    var c = competitors[i];
+    var k = storeKey(c.name);
+    if (k && (s.indexOf(k) >= 0 || k.indexOf(s) >= 0)) return c.match ? (c.confirmed ? 'yes' : 'yes?') : 'no';
+  }
+  return 'unknown';
+}
+
+/**
  * Check a deal someone found in a flyer and typed in.
- * d: { price, store, validTo ('YYYY-MM-DD' or ''), superstorePrice, qty, link }
+ * d: { price, store, validTo ('YYYY-MM-DD' or ''), validRaw (what was typed), superstorePrice, qty, link }
  * The person vouches for "same brand and size" and "not a member or multi-buy price";
  * the sheet checks the store, the dates, the price and the 4-unit limit.
  * Returns { status, reasons, notes, savings }.
@@ -247,30 +271,71 @@ function parseTypedDate(v, today) {
 function evaluateTypedDeal(d, ctx) {
   var reasons = [], notes = [];
   var ss = typeof d.superstorePrice === 'number' && d.superstorePrice > 0 ? d.superstorePrice : null;
+  var sv = storeVerdict(d.store, ctx.competitors || []);
   var out = function (status) {
-    return { status: status, reasons: reasons, notes: notes,
+    return { status: status, reasons: reasons, notes: notes, sv: sv,
       savings: status === 'Matched' || status === 'Shop early' ? savingsFor(ss, d.price, d.qty) : null };
   };
-  if (isSuperstore(d.store)) {
+  if (typeof d.price !== 'number' || !(d.price > 0) || !sv) { reasons.push(FX_WHY.lookup); return out('Look up'); }
+  if (sv === 'ss') {
     if (d.validTo && d.validTo < ctx.today) { reasons.push('Superstore sale ended ' + prettyDay(d.validTo)); return out('Ad ended'); }
-    reasons.push('Superstore\'s own sale price; no match needed.');
+    reasons.push(FX_WHY.ssSale);
     return out('Superstore sale');
   }
-  if (!d.validTo) { reasons.push('Type the last day of the ad in "Valid until" (e.g. Dec 18).'); return out('Needs date'); }
+  if (!d.validTo) {
+    reasons.push(String(d.validRaw === undefined || d.validRaw === null ? '' : d.validRaw).trim() ? FX_WHY.badDate : FX_WHY.noDate);
+    return out('Needs date');
+  }
   if (d.validTo < ctx.today) { reasons.push('Ad ended ' + prettyDay(d.validTo) + '.'); return out('Ad ended'); }
+  if (d.validTo > addDays(ctx.today, 45)) { reasons.push(FX_WHY.farDate); return out('Needs date'); }
 
-  var allowed = storeAllowed(d.store, ctx.competitors || []);
-  if (allowed === 'no') reasons.push('Superstore does not match ' + d.store + ' (Settings).');
-  if (allowed === 'unknown') reasons.push(d.store + ' is not on your competitor list (Settings). Add it there if Superstore matches it.');
+  if (sv === 'no') reasons.push('Superstore does not match ' + String(d.store).trim() + ' (Settings).');
+  if (sv === 'unknown') reasons.push(String(d.store).trim() + ' is not on your competitor list (Settings). Add it there if Superstore matches it.');
   if (ss !== null && d.price >= ss) reasons.push('Not cheaper than Superstore ($' + ss.toFixed(2) + ').');
   if (reasons.length) return out('No match');
 
-  if (ss === null) notes.push('type the Superstore price to see savings');
-  if (!d.link) notes.push('paste the ad link so you can show the cashier');
-  if (Number(d.qty) > 4) notes.push('Ad Match limit is 4 per item');
+  if (ss === null && !d.noShelfPrice) notes.push('type the Superstore price to see savings');
+  if (!/^\s*https?:\/\//i.test(String(d.link || ''))) notes.push('paste the ad link so you can show the cashier');
+  if (typeof d.qty === 'number' && d.qty > 4) notes.push('Ad Match limit is 4 per item');
+  if (sv === 'yes?') notes.push(String(d.store).trim() + ' not yet confirmed on your store\'s match list');
   if (d.validTo < ctx.shopDay) {
     notes.unshift('ends ' + prettyDay(d.validTo) + ', before your ' + prettyDay(ctx.shopDay) + ' trip');
     return out('Shop early');
   }
   return out('Matched');
+}
+
+/** Staples tab: the alert text (or the reason the deal doesn't count). Twin of fxStapleAlert. */
+function stapleAlert(d, ev, target, low) {
+  if (ev.status !== 'Matched' && ev.status !== 'Shop early' && ev.status !== 'Superstore sale') return ev.reasons.join(' ');
+  var why = [];
+  var t = typeof target === 'number' && target > 0 ? target : null;
+  if (t !== null && d.price <= t) why.push('at or under your $' + t.toFixed(2) + ' target');
+  if (String(low || '').toLowerCase() === 'yes') why.push('among the lowest prices seen');
+  if (!why.length) return t !== null ? 'Not a stock-up price: above your $' + t.toFixed(2) + ' target.' : 'Type a target price in column B to get alerts.';
+  return 'GOOD PRICE: $' + d.price.toFixed(2) + ' at ' + (ev.sv === 'ss' ? 'Superstore (own sale)' : String(d.store).trim()) +
+    (d.validTo ? ' until ' + prettyDay(d.validTo) : '') + ' (' + why.join(', ') + ')';
+}
+
+/**
+ * One List row, start to finish: the twin of the List tab's Status, Savings, Flag and Why columns.
+ * r: { item, qty, bought, ss, best, store, valid (Date or text), link }.
+ */
+function listRowResult(r, ctx) {
+  var blank = { status: '', savings: '', flag: '', why: '' };
+  if (!String(r.item === undefined || r.item === null ? '' : r.item).trim()) return blank;
+  if (r.bought === true) return { status: 'Bought', savings: '', flag: '', why: '' };
+  var ev = evaluateTypedDeal({ price: r.best, store: r.store, validTo: parseTypedDate(r.valid, ctx.today), validRaw: r.valid,
+    superstorePrice: r.ss, qty: r.qty, link: r.link }, ctx);
+  var ok = ev.status === 'Matched' || ev.status === 'Shop early';
+  return { status: ev.status, savings: ok && ev.savings !== null ? ev.savings : '', flag: ok ? ev.notes.join('; ') : '',
+    why: ok ? '' : ev.reasons.join(' '), ev: ev };
+}
+
+/** One Staples row: the twin of the Staples tab's Status and Alert columns. */
+function stapleRowResult(r, ctx) {
+  if (!String(r.item === undefined || r.item === null ? '' : r.item).trim()) return { status: '', alert: '' };
+  var d = { price: r.best, store: r.store, validTo: parseTypedDate(r.valid, ctx.today), validRaw: r.valid, link: r.link, noShelfPrice: true };
+  var ev = evaluateTypedDeal(d, ctx);
+  return { status: ev.status, alert: stapleAlert(d, ev, r.target, r.low), ev: ev, deal: d };
 }

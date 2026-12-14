@@ -4,6 +4,12 @@
   "description": "Google Sheet + Apps Script that finds Superstore Ad Match prices from local flyers.",
   "scripts": {
     "test": "node --test test/*.test.js",
-    "bundle": "node scripts/bundle.js"
+    "bundle": "node scripts/bundle.js",
+    "typecheck": "node scripts/bundle.js && cp dist/Code.gs dist/Code.gs.js && tsc -p tsconfig.json; rc=$?; rm -f dist/Code.gs.js; exit $rc",
+    "check": "npm test && npm run typecheck"
+  },
+  "devDependencies": {
+    "@types/google-apps-script": "^2.0.18",
+    "typescript": "^7.0.2"
   }
 }
