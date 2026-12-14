@@ -1806,6 +1806,8 @@ function syncEngine_(auto) {
     var sh = sheet_(tabName), n = sh.getMaxRows() - 1, width = sh.getMaxColumns();
     var head = sh.getRange(1, 1, 1, width);
     var has = head.getFormulas()[0], shown = head.getDisplayValues()[0];
+    // Same formula? Spacing and capitals are ignored, in case Sheets tidies the text it hands back.
+    var same = function (a, b) { return String(a).replace(/\s+/g, '').toLowerCase() === String(b).replace(/\s+/g, '').toLowerCase(); };
     Object.keys(formulas).forEach(function (letter) {
       var i = sh.getRange(letter + '1').getColumn() - 1;
       var below = n > 0 ? sh.getRange(2, i + 1, n, 1) : null;
@@ -1819,9 +1821,9 @@ function syncEngine_(auto) {
         repaired.push(tabName + ' column ' + letter);
       } else if (/^#REF/.test(String(shown[i])) && below) {
         below.clearContent();
-        if (has[i] !== formulas[letter]) sh.getRange(1, i + 1).setFormula(formulas[letter]);
+        if (!same(has[i], formulas[letter])) sh.getRange(1, i + 1).setFormula(formulas[letter]);
         repaired.push(tabName + ' column ' + letter);
-      } else if (has[i] !== formulas[letter]) {
+      } else if (!same(has[i], formulas[letter])) {
         // An edited or older formula (for example its range slid down a row): put the right one back.
         sh.getRange(1, i + 1).setFormula(formulas[letter]);
         repaired.push(tabName + ' column ' + letter + ' (formula)');

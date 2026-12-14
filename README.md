@@ -79,6 +79,10 @@ Whether a match is honoured is always the store's decision at the till.
 when an ad ends before it. Going on a different day this time? Put the date in
 **Settings ▸ One-off shopping date**. It takes over until that day has passed, then the usual days return.
 
+**Dates around New Year.** Sheets reads a date typed without a year as this year, so "Jan 6" typed in late
+December means last January. The row then says **Needs date** and asks you to type the year too
+(`Jan 6 2027`). Picking the day from the date picker avoids this.
+
 ## First things to check in the store
 
 The competitor list in **Settings** is a starting guess. Superstore says the stores it matches are
@@ -104,7 +108,9 @@ formula can't do:
 - **Price history:** every deal you type is kept, and the List shows "Lowest seen $X, usually $Y".
 - **Savings tally:** tick **Record this trip** on Checkout after shopping. It saves the trip's savings,
   clears the bought rows, and keeps a total for the year.
-- **Self-repair:** if someone types over a grey column, the next run clears it.
+- **Self-repair:** if someone types over a grey column or one of its headings, the next run puts it right.
+  If a column on the List or Staples tab is added, deleted or moved, the add-on stops and says so
+  (Checkout shows a warning) rather than write into the wrong column. Undo the column change to carry on.
 
 ### Set up (about 10 minutes, on a computer)
 
