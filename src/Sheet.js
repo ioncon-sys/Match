@@ -8,13 +8,14 @@ var TAB = {
   trips: 'Trips', settings: 'Settings', recipe: 'Recipe', status: 'Status'
 };
 
-var LIST_HEADERS = ['Item', 'Qty', 'Staple', 'Bought', 'Product (tap to change)', 'Status', 'Superstore $',
-  'Best price $', 'Store', 'Valid until', 'Flyer link (show cashier)', 'Savings $', 'Flag', 'Why / notes', 'Checked'];
-var L = {}; LIST_HEADERS.forEach(function (h, i) { L[h.split(' ')[0].toLowerCase()] = i; });
-// L.item=0 qty=1 staple=2 bought=3 product=4 status=5 superstore=6 best=7 store=8 valid=9 flyer=10 savings=11 flag=12 why=13 checked=14
+var LIST_HEADERS = ['Item', 'Qty', 'Staple', 'Bought', 'Product (exact brand + size)', 'Status', 'Search flyers',
+  'Search Superstore', 'Superstore $', 'Best price $', 'Store', 'Valid until', 'Ad link (show cashier)', 'Savings $',
+  'Flag', 'Why / notes', 'Checked'];
+var L = { item: 0, qty: 1, staple: 2, bought: 3, product: 4, status: 5, searchFlyers: 6, searchSs: 7, superstore: 8,
+  best: 9, store: 10, valid: 11, flyer: 12, savings: 13, flag: 14, why: 15, checked: 16 };
 
 var STAPLE_HEADERS = ['Item', 'Good price $ (your target)', 'Product', 'Best now $', 'Store', 'Valid until',
-  'Flyer link', 'Lowest seen $', 'Typical $', 'Alert', 'Last alerted'];
+  'Flyer link', 'Lowest seen $', 'Typical $', 'Alert', 'Last alerted', 'Search flyers'];
 var PRODUCT_HEADERS = ['Item key', 'Chosen', 'Brand', 'Name', 'Size', 'Superstore code', 'Superstore $',
   'Superstore $ checked', 'Superstore link', 'Source', 'Locked', 'Candidates'];
 var HISTORY_HEADERS = ['Seen', 'Item key', 'Store', 'Ad text', 'Price', 'Kind', 'Valid from', 'Valid to',
@@ -27,6 +28,7 @@ var SETTINGS_ROWS = [
   ['Superstore store', '3185 Grandview Hwy, Vancouver', 'For your reference.'],
   ['Superstore store ID', '', 'Only needed for the optional Superstore price lookup.'],
   ['Shopping days', 'Mon, Tue, Fri', 'Matches that end before your next shopping day get a warning.'],
+  ['Flyer lookup', 'Links only', 'Links only: you tap Search flyers and type what you find. Automatic: the sheet reads Flipp itself, which Flipp\'s terms of use do not allow.'],
   ['Alert emails', '', 'Comma-separated. Blank = the sheet owner.'],
   ['Count multi-buy prices (2 for $5)', 'No', 'Superstore usually won\'t match these. Yes only if your store confirms.'],
   ['Count per-lb / per-kg prices', 'No', 'Yes only if your store confirms it matches weighed items.'],
@@ -70,18 +72,21 @@ function ensureTabs_() {
     return sh;
   }
 
-  var list = make(TAB.list, LIST_HEADERS, [180, 45, 55, 60, 260, 120, 85, 85, 130, 95, 150, 75, 200, 280, 110]);
+  var list = make(TAB.list, LIST_HEADERS, [180, 45, 55, 60, 240, 110, 100, 120, 85, 85, 130, 95, 150, 75, 200, 280, 110]);
   if (!ss.getSheetByName(TAB.list).getRange('C2').getDataValidation()) {
     var rows = list.getMaxRows() - 1;
     list.getRange(2, L.staple + 1, rows, 2).insertCheckboxes();
     list.getRange(2, L.qty + 1, rows, 1).setNumberFormat('0');
-    list.getRange(2, L.superstore + 1, rows, 2).setNumberFormat('$0.00');
+    list.getRange(2, L.superstore + 1, rows, 1).setNumberFormat('$0.00');
     list.getRange(2, L.savings + 1, rows, 1).setNumberFormat('$0.00');
-    list.getRange(2, L.status + 2, rows, LIST_HEADERS.length - L.status - 1).setBackground('#fafafa');
+    list.getRange(2, L.best + 1, rows, 1).setNumberFormat('$0.00');
+    list.getRange(2, L.valid + 1, rows, 1).setNumberFormat('ddd mmm d');
+    list.getRange(2, L.status + 1, rows, 3).setBackground('#fafafa');
+    list.getRange(2, L.savings + 1, rows, LIST_HEADERS.length - L.savings).setBackground('#fafafa');
   }
 
   make(TAB.checkout, null, [190, 90, 150, 100, 200, 90]);
-  make(TAB.staples, STAPLE_HEADERS, [180, 90, 240, 85, 130, 95, 150, 90, 80, 220, 110]);
+  make(TAB.staples, STAPLE_HEADERS, [180, 90, 240, 85, 130, 95, 150, 90, 80, 220, 110, 110]);
   make(TAB.products, PRODUCT_HEADERS, [150, 260, 110, 200, 70, 110, 85, 110, 150, 80, 55, 300]);
   make(TAB.history, HISTORY_HEADERS, [140, 140, 130, 260, 65, 90, 90, 90, 70, 260, 80]);
 
@@ -143,6 +148,7 @@ function readSettings_() {
     storeId: String(s['Superstore store ID'] || ''),
     shoppingDays: parseShoppingDays(s['Shopping days']),
     shoppingDaysText: String(s['Shopping days'] || ''),
+    auto: /^auto/i.test(String(s['Flyer lookup'] || '')),
     alertEmails: String(s['Alert emails'] || ''),
     allowMultiBuy: yes(s['Count multi-buy prices (2 for $5)']),
     allowPerWeight: yes(s['Count per-lb / per-kg prices']),

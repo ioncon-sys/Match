@@ -136,3 +136,12 @@ test('recipe reply parsing and errors', () => {
   assert.throws(() => g.parseRecipeResponse({ stop_reason: 'refusal', content: [] }), /declined/);
   assert.throws(() => g.parseRecipeResponse({ type: 'error', error: { message: 'bad key' } }), /bad key/);
 });
+
+test('typed dates', () => {
+  assert.strictEqual(g.parseTypedDate('Dec 18', '2026-12-14'), '2026-12-18');
+  assert.strictEqual(g.parseTypedDate('thu dec 18', '2026-12-14'), '2026-12-18');
+  assert.strictEqual(g.parseTypedDate('Jan 2', '2026-12-28'), '2027-01-02');
+  assert.strictEqual(g.parseTypedDate('18 dec', '2026-12-14'), '2026-12-18');
+  assert.strictEqual(g.parseTypedDate('2026-12-18', '2026-12-14'), '2026-12-18');
+  assert.strictEqual(g.parseTypedDate('soon', '2026-12-14'), '');
+});

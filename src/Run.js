@@ -33,7 +33,7 @@ function run_(reason, onlyNew) {
   };
   var st = { flippErr: null, ssErr: null, ssCfg: superstoreConfig_(settings), net: net, settings: settings, ctx: ctx };
 
-  if (!onlyNew) {
+  if (settings.auto && !onlyNew) {
     try {
       var flyers = flippFlyers_(net, settings);
       PropertiesService.getScriptProperties().setProperty(PROP.flyerSig, flyers.signature);
@@ -50,8 +50,14 @@ function run_(reason, onlyNew) {
   st.history = history;
 
   var processed = 0;
-  // Pass 0 does the requested work; later passes pick up items added while it ran.
-  for (var pass = 0; pass < 3; pass++) {
+  if (!settings.auto) {
+    // Links only: no web requests. Re-check every row from what people typed.
+    processed = runLinks_(st);
+    saveProducts_(products);
+    appendHistory_(history);
+  }
+  // Automatic: pass 0 does the requested work; later passes pick up items added while it ran.
+  for (var pass = 0; settings.auto && pass < 3; pass++) {
     var work = collectWork_(onlyNew || pass > 0);
     var keys = Object.keys(work);
     if (!keys.length) break;
@@ -65,13 +71,14 @@ function run_(reason, onlyNew) {
 
   // Health report. A broken source is never silent.
   var srcProblems = [];
-  if (st.flippErr) { setStatus_('Flipp flyers', false, st.flippErr.message); srcProblems.push(st.flippErr.message); }
+  if (!settings.auto) setStatus_('Flyer lookup', true, 'Links only: you tap Search flyers and type what you find. The sheet makes no requests to Flipp.');
+  else if (st.flippErr) { setStatus_('Flipp flyers', false, st.flippErr.message); srcProblems.push(st.flippErr.message); }
   else if (processed || !onlyNew) setStatus_('Flipp search', true, 'Last search worked. ' + net.count + ' web requests this run.');
   if (st.ssCfg.on) {
     if (st.ssErr) { setStatus_('Superstore lookup', false, st.ssErr.message); srcProblems.push(st.ssErr.message); }
     else setStatus_('Superstore lookup', true, 'Working.');
   } else {
-    setStatus_('Superstore lookup', true, 'Off. Superstore prices come from Superstore\'s own flyer or what you type in the Superstore $ column.');
+    setStatus_('Superstore lookup', true, 'Off. Tap Search Superstore and type the price in the Superstore $ column; it is remembered per item.');
   }
   var unconfirmed = settings.competitors.filter(function (c) { return c.match && !c.confirmed; }).length;
   setStatus_('Competitor list', unconfirmed === 0, unconfirmed ?
@@ -340,9 +347,9 @@ function writeListResults_(work, results, st) {
     w.rows.forEach(function (rowNum) {
       var qty = w.qtyByRow[rowNum];
       var savings = use ? savingsFor(r.ssPrice, use.fi.price, qty || 1) : null;
+      sh.getRange(rowNum, L.product + 1, 1, 2).setValues([[r.product, r.status]]);
+      writeSearchLinks_(sh, rowNum, r.product || w.text, st.settings);
       var vals = [[
-        r.product,
-        r.status,
         r.ssPrice === null ? '' : r.ssPrice,
         use ? use.fi.price : (sale ? sale.price : ''),
         use ? use.fi.store : (sale ? 'Superstore (own sale)' : ''),
@@ -353,21 +360,139 @@ function writeListResults_(work, results, st) {
         r.why.join(' '),
         stamp
       ]];
-      sh.getRange(rowNum, L.product + 1, 1, vals[0].length).setValues(vals);
+      sh.getRange(rowNum, L.superstore + 1, 1, vals[0].length).setValues(vals);
       var link = use ? use.fi.url : (sale ? sale.url : '');
       var cell = sh.getRange(rowNum, L.flyer + 1);
-      if (link) cell.setFormula('=HYPERLINK("' + link.replace(/"/g, '') + '","Open ad")'); else cell.clearContent();
+      if (link) cell.setFormula(linkFormula(link, 'Open ad')); else cell.clearContent();
       var pc = sh.getRange(rowNum, L.product + 1);
       if (r.candidates.length) {
         pc.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(r.candidates, true).setAllowInvalid(true).build());
       } else {
         pc.clearDataValidations();
       }
-      var colour = { 'Matched': '#d9ead3', 'Shop early': '#fff2cc', 'Superstore sale': '#d0e0f3', 'Pick product': '#fce5cd',
-        'Source down': '#f4cccc', 'No match': '#f3f3f3', 'Not found': '#f3f3f3' }[r.status] || '#ffffff';
-      sh.getRange(rowNum, L.status + 1).setBackground(colour);
+      sh.getRange(rowNum, L.status + 1).setBackground(statusColour_(r.status));
       sh.getRange(rowNum, L.best + 1).setFontWeight(r.isLow ? 'bold' : 'normal');
     });
+  });
+}
+
+var STATUS_COLOURS = { 'Matched': '#d9ead3', 'Shop early': '#fff2cc', 'Superstore sale': '#d0e0f3', 'Pick product': '#fce5cd',
+  'Look up': '#fce5cd', 'Needs date': '#fce5cd', 'Source down': '#f4cccc', 'No match': '#f3f3f3', 'Not found': '#f3f3f3',
+  'Ad ended': '#f3f3f3' };
+
+function statusColour_(status) { return STATUS_COLOURS[status] || '#ffffff'; }
+
+/** The two tap-to-search links on a List row. */
+function writeSearchLinks_(sh, rowNum, query, settings) {
+  var q = String(query || '').split(' · ').slice(0, 2).join(' ').trim();
+  if (!q) return;
+  sh.getRange(rowNum, L.searchFlyers + 1).setFormula(linkFormula(flippWebSearchUrl(q, settings.postal), 'Search flyers'));
+  sh.getRange(rowNum, L.searchSs + 1).setFormula(linkFormula(superstoreWebSearchUrl(q), 'Superstore'));
+}
+
+/* ---------- Links only mode ---------- */
+
+/**
+ * No automated reading of Flipp. Each row gets search links; people type the deal they
+ * found (price, store, last day, ad link) and the sheet checks it against the rules.
+ * Returns the number of rows checked.
+ */
+function runLinks_(st) {
+  var sh = sheet_(TAB.list);
+  var data = rows_(TAB.list);
+  var formulas = data.length ? sh.getRange(2, L.flyer + 1, data.length, 1).getFormulas() : [];
+  var results = {}, n = 0, stamp = new Date();
+
+  data.forEach(function (r, i) {
+    var item = String(r[L.item]).trim();
+    if (!item || r[L.bought] === true) return;
+    n++;
+    var rowNum = i + 2, key = itemKey(item);
+    var p = st.products[key] || (st.products[key] = newProduct_(key));
+
+    // Exact product: what's typed on the row, else what we remembered for this item.
+    var productText = String(r[L.product] || '').trim();
+    if (productText && productText !== p.chosen) { p.chosen = productText; p.name = productText; p.brand = ''; p.locked = true; }
+    if (!productText) productText = p.chosen || '';
+
+    // Superstore price: typed on the row, else remembered.
+    var typedSs = typeof r[L.superstore] === 'number' && r[L.superstore] > 0 ? r[L.superstore] : null;
+    if (typedSs !== null) { p.ssPrice = typedSs; p.ssChecked = 'typed'; }
+    var ss = typedSs !== null ? typedSs : (typeof p.ssPrice === 'number' && p.ssPrice > 0 ? p.ssPrice : null);
+    if (ss !== null) recordShelfPrice_(key, ss, st);
+
+    var link = urlFromHyperlink_(formulas[i] ? formulas[i][0] : '');
+    if (!link && /^https?:\/\//i.test(String(r[L.flyer]).trim())) link = String(r[L.flyer]).trim();
+    var store = String(r[L.store] || '').trim();
+    var price = typeof r[L.best] === 'number' && r[L.best] > 0 ? r[L.best] : null;
+
+    var res = { status: '', product: productText, ssPrice: ss, best: null, early: null, ssSale: null,
+      flag: [], why: [], lowSeen: null, typical: null, isLow: false };
+    var savings = null;
+
+    if (price === null || !store) {
+      res.status = 'Look up';
+      res.why.push('Tap Search flyers. If the same brand and size is cheaper at a store Superstore matches, type the price, store and the ad\'s last day here.');
+    } else {
+      var validTo = parseTypedDate(r[L.valid], st.ctx.today);
+      var ev = evaluateTypedDeal({ price: price, store: store, validTo: validTo, superstorePrice: ss, qty: r[L.qty], link: link }, st.ctx);
+      res.status = ev.status;
+      res.flag = ev.notes.slice();
+      res.why = ev.reasons.slice();
+      savings = ev.savings;
+      var fi = { id: 'typed-' + norm(store).replace(/ /g, '') + '-' + validTo, store: store, price: price, validFrom: '',
+        validTo: validTo, url: link, name: productText || item, description: '' };
+      if (ev.status === 'Matched') res.best = { fi: fi, notes: ev.notes };
+      if (ev.status === 'Shop early') res.early = { fi: fi, notes: ev.notes };
+      if (ev.status === 'Superstore sale') res.ssSale = fi;
+      if ((res.best || res.early) && !storeConfirmed_(store, st.settings.competitors)) {
+        res.flag.push(store + ' not yet confirmed on your store\'s match list');
+      }
+      if (validTo) recordTypedDeal_(key, fi, ev, st);
+      var seen = pricesSeen_(key, st.history, 84);
+      if (seen.length) {
+        res.lowSeen = Math.min.apply(null, seen);
+        res.typical = percentile(seen, 50);
+        if (seen.length >= 4 && price <= percentile(seen, st.settings.goodPercentile)) res.isLow = true;
+        res.why.push('Lowest seen in 12 weeks: $' + res.lowSeen.toFixed(2) + (res.isLow ? '. This is a genuinely low price.' : ''));
+      }
+    }
+
+    sh.getRange(rowNum, L.status + 1).setValue(res.status).setBackground(statusColour_(res.status));
+    writeSearchLinks_(sh, rowNum, productText || item, st.settings);
+    if (typedSs === null && ss !== null) sh.getRange(rowNum, L.superstore + 1).setValue(ss);
+    sh.getRange(rowNum, L.savings + 1, 1, 4).setValues([[savings === null ? '' : savings, res.flag.join('; '), res.why.join(' '), stamp]]);
+    sh.getRange(rowNum, L.best + 1).setFontWeight(res.isLow ? 'bold' : 'normal');
+
+    // Best result per item feeds the Staples tab.
+    var cur = results[key];
+    var rank = function (x) { return x.best ? 0 : x.early ? 1 : x.ssSale ? 2 : 3; };
+    if (!cur || rank(res) < rank(cur)) results[key] = res;
+  });
+
+  updateStaples_(results, st);
+  writeStapleLinks_(st.settings);
+  return n;
+}
+
+/** A typed deal goes into History once per ad and price. */
+function recordTypedDeal_(key, fi, ev, st) {
+  var k = fi.id + '|' + key + '|' + fi.price;
+  if (st.history.keys[k]) return;
+  st.history.keys[k] = true;
+  var ok = ev.status === 'Matched' || ev.status === 'Shop early';
+  var row = [new Date(), key, fi.store, 'typed: ' + fi.name, fi.price, isSuperstore(fi.store) ? 'superstore flyer' : 'flyer',
+    '', fi.validTo, ok ? 'Yes' : 'No', ok ? '' : ev.reasons.join(' '), fi.id];
+  st.history.rows.push(row);
+  st.history.pending.push(row);
+}
+
+/** Search link for every staple, so a weekly check is one tap each. */
+function writeStapleLinks_(settings) {
+  var sh = sheet_(TAB.staples);
+  rows_(TAB.staples).forEach(function (r, i) {
+    var q = String(r[0] || '').trim();
+    if (q) sh.getRange(i + 2, 12).setFormula(linkFormula(flippWebSearchUrl(q, settings.postal), 'Search flyers'));
   });
 }
 
@@ -418,7 +543,7 @@ function updateStaples_(results, st) {
       alert
     ]]);
     var lc = sh.getRange(row, 7);
-    if (use && use.fi.url) lc.setFormula('=HYPERLINK("' + use.fi.url.replace(/"/g, '') + '","Open ad")'); else lc.clearContent();
+    if (use && use.fi.url) lc.setFormula(linkFormula(use.fi.url, 'Open ad')); else lc.clearContent();
     sh.getRange(row, 10).setBackground(/^GOOD/.test(alert) ? '#d9ead3' : '#ffffff');
     if (/^GOOD/.test(alert) && alertId !== lastAlerted) {
       alerts.push(r[0] + ': ' + alert + (use.fi.url ? '\n   ' + use.fi.url : ''));
@@ -463,7 +588,10 @@ function buildCheckout_(settings, ctx, problems) {
   var listSh = sheet_(TAB.list);
   var all = rows_(TAB.list);
   var links = all.length ? listSh.getRange(2, L.flyer + 1, all.length, 1).getFormulas() : [];
-  all.forEach(function (r, i) { r._link = urlFromHyperlink_(links[i] ? links[i][0] : ''); });
+  all.forEach(function (r, i) {
+    r._link = urlFromHyperlink_(links[i] ? links[i][0] : '');
+    if (!r._link && /^https?:\/\//i.test(String(r[L.flyer]).trim())) r._link = String(r[L.flyer]).trim();
+  });
   var list = all.filter(function (r) { return String(r[L.item]).trim() && r[L.bought] !== true; });
   var out = [];
   var formats = [];
@@ -473,6 +601,7 @@ function buildCheckout_(settings, ctx, problems) {
   if (problems.length) push(['⚠ Don\'t trust this list: ' + problems.join(' ')], 'bad');
   else push(['Checked ' + Utilities.formatDate(new Date(), TZ, 'EEE MMM d, h:mm a') + ' ✓'], 'ok');
   push(['Refresh now', '', '', 'Record trip (after shopping)', ''], 'buttons');
+  push(['Ad Match is the store\'s call at the till: same brand and size, current ad, up to 4 of each.'], 'small');
   push([''], '');
 
   var sections = [
@@ -489,8 +618,9 @@ function buildCheckout_(settings, ctx, problems) {
     push(['Item', 'Price $', 'Store', 'Ad ends', 'Show cashier', 'You save $'], 'head');
     rows.forEach(function (r) {
       var link = r._link;
-      push([r[L.product] || r[L.item], r[L.best], r[L.store], r[L.valid] ? prettyDay(String(r[L.valid]).slice(0, 10)) : '',
-        link ? '=HYPERLINK("' + link + '","Open ad")' : '', r[L.savings]], 'row');
+      var ends = parseTypedDate(r[L.valid], ctx.today || ymd(new Date()));
+      push([r[L.product] || r[L.item], r[L.best], r[L.store], ends ? prettyDay(ends) : '',
+        link ? linkFormula(link, 'Open ad') : 'no link saved', r[L.savings]], 'row');
       if (typeof r[L.savings] === 'number') total += r[L.savings];
     });
     push([''], '');
@@ -498,9 +628,13 @@ function buildCheckout_(settings, ctx, problems) {
 
   var pick = list.filter(function (r) { return r[L.status] === 'Pick product'; }).map(function (r) { return r[L.item]; });
   if (pick.length) push(['Needs you: choose the exact product in the List tab for ' + pick.join(', ')], 'warn');
+  var look = list.filter(function (r) { return r[L.status] === 'Look up' || r[L.status] === 'Needs date'; }).length;
+  if (look) push([look + ' item(s) not looked up yet: open the List tab and tap Search flyers.'], 'warn');
   var down = list.filter(function (r) { return r[L.status] === 'Source down'; }).length;
   if (down) push([down + ' item(s) could not be checked (source down).'], 'bad');
   push(['Possible savings this trip: $' + total.toFixed(2)], 'section');
+  push([''], '');
+  push([linkFormula('https://satiafy.ca/price-match/vancouver/superstore', 'More ideas: Satiafy\'s list of items matchable at Superstore this week')], 'small');
 
   sh.getRange(1, 1, out.length, 6).setValues(out);
   formats.forEach(function (f, i) {
@@ -511,6 +645,7 @@ function buildCheckout_(settings, ctx, problems) {
     if (f === 'warn') r.setFontColor('#b45f06').setFontWeight('bold');
     if (f === 'section') r.setFontWeight('bold').setFontSize(12).setBackground('#eef3e8');
     if (f === 'head') r.setFontWeight('bold').setFontColor('#666666');
+    if (f === 'small') r.setFontColor('#666666').setFontSize(9);
     if (f === 'row') { r.setFontSize(12); sh.getRange(i + 1, 2).setNumberFormat('$0.00'); sh.getRange(i + 1, 6).setNumberFormat('$0.00'); }
     if (f === 'buttons') {
       sh.getRange(i + 1, 2).insertCheckboxes().setValue(false);

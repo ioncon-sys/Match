@@ -212,3 +212,65 @@ function whyNoMatch(considered) {
   var top = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 3);
   return considered.length + ' flyer item(s) checked, none matchable: ' + top.join('; ');
 }
+
+/* ---------- Deals a person typed in (Links only mode) ---------- */
+
+/** A typed date ("Dec 18", "2026-12-18", or a date cell) -> 'YYYY-MM-DD', or '' if unreadable. */
+function parseTypedDate(v, today) {
+  if (v instanceof Date) return ymd(v);
+  var t = String(v || '').trim().toLowerCase();
+  if (!t) return '';
+  var iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+  if (iso) return iso[1] + '-' + ('0' + iso[2]).slice(-2) + '-' + ('0' + iso[3]).slice(-2);
+  var months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  var m = /^(?:[a-z]{3,9},?\s+)?([a-z]{3})[a-z]*\.?\s+(\d{1,2})$/.exec(t) || null;
+  var mi = m ? months.indexOf(m[1]) : -1, day = m ? Number(m[2]) : 0;
+  if (!m) {
+    var dm = /^(\d{1,2})\s+([a-z]{3})[a-z]*$/.exec(t);
+    if (dm) { mi = months.indexOf(dm[2]); day = Number(dm[1]); }
+  }
+  if (mi < 0 || day < 1 || day > 31) return '';
+  var year = Number(String(today).slice(0, 4));
+  var out = year + '-' + ('0' + (mi + 1)).slice(-2) + '-' + ('0' + day).slice(-2);
+  // "Jan 2" typed in late December means next year.
+  if (out < addDays(today, -60)) out = (year + 1) + out.slice(4);
+  return out;
+}
+
+/**
+ * Check a deal someone found in a flyer and typed in.
+ * d: { price, store, validTo ('YYYY-MM-DD' or ''), superstorePrice, qty, link }
+ * The person vouches for "same brand and size" and "not a member or multi-buy price";
+ * the sheet checks the store, the dates, the price and the 4-unit limit.
+ * Returns { status, reasons, notes, savings }.
+ */
+function evaluateTypedDeal(d, ctx) {
+  var reasons = [], notes = [];
+  var ss = typeof d.superstorePrice === 'number' && d.superstorePrice > 0 ? d.superstorePrice : null;
+  var out = function (status) {
+    return { status: status, reasons: reasons, notes: notes,
+      savings: status === 'Matched' || status === 'Shop early' ? savingsFor(ss, d.price, d.qty) : null };
+  };
+  if (isSuperstore(d.store)) {
+    if (d.validTo && d.validTo < ctx.today) { reasons.push('Superstore sale ended ' + prettyDay(d.validTo)); return out('Ad ended'); }
+    reasons.push('Superstore\'s own sale price; no match needed.');
+    return out('Superstore sale');
+  }
+  if (!d.validTo) { reasons.push('Type the last day of the ad in "Valid until" (e.g. Dec 18).'); return out('Needs date'); }
+  if (d.validTo < ctx.today) { reasons.push('Ad ended ' + prettyDay(d.validTo) + '.'); return out('Ad ended'); }
+
+  var allowed = storeAllowed(d.store, ctx.competitors || []);
+  if (allowed === 'no') reasons.push('Superstore does not match ' + d.store + ' (Settings).');
+  if (allowed === 'unknown') reasons.push(d.store + ' is not on your competitor list (Settings). Add it there if Superstore matches it.');
+  if (ss !== null && d.price >= ss) reasons.push('Not cheaper than Superstore ($' + ss.toFixed(2) + ').');
+  if (reasons.length) return out('No match');
+
+  if (ss === null) notes.push('type the Superstore price to see savings');
+  if (!d.link) notes.push('paste the ad link so you can show the cashier');
+  if (Number(d.qty) > 4) notes.push('Ad Match limit is 4 per item');
+  if (d.validTo < ctx.shopDay) {
+    notes.unshift('ends ' + prettyDay(d.validTo) + ', before your ' + prettyDay(ctx.shopDay) + ' trip');
+    return out('Shop early');
+  }
+  return out('Matched');
+}

@@ -56,6 +56,7 @@ function dailyCheck() {
   var props = PropertiesService.getScriptProperties();
   var today = ymd(new Date());
   var isShopDay = settings.shoppingDays.indexOf(dowOf(today)) >= 0;
+  if (!settings.auto) { runAll('daily refresh'); return; } // no web requests; just expires old ads
   var lastFull = Number(props.getProperty(PROP.lastFull) || 0);
   var weekOld = Date.now() - lastFull > 6.5 * 86400000;
   var changed = false;
@@ -128,6 +129,8 @@ function onEditInstalled(e) {
     runNew('item added');
   } else if (col === L.staple + 1 && ticked) {
     syncStaplesFromList_();
+  } else if ([L.best, L.store, L.valid, L.flyer, L.qty].indexOf(col - 1) >= 0 && !readSettings_().auto) {
+    runAll('deal typed');
   }
 }
 
@@ -220,7 +223,11 @@ function checkDataSources() {
   var settings = readSettings_();
   var net = new Net(5);
   var report = [];
-  try {
+  if (!settings.auto) {
+    setStatus_('Flyer lookup', true, 'Links only: the sheet makes no requests to Flipp.');
+    report.push('Flyer lookup: links only');
+  }
+  if (settings.auto) try {
     var f = flippFlyers_(net, settings);
     var stores = f.flyers.map(function (x) { return x.store; }).filter(function (s, i, a) { return a.indexOf(s) === i; });
     setStatus_('Check: Flipp flyers', true, f.flyers.length + ' grocery flyers: ' + stores.join(', '));
@@ -230,7 +237,7 @@ function checkDataSources() {
   } catch (e) {
     setStatus_('Check: Flipp flyers', false, e.message); report.push('Flipp flyers FAILED');
   }
-  try {
+  if (settings.auto) try {
     var raw = net.json('Flipp', flippSearchUrl('milk', settings.postal));
     var items = parseFlippSearch(raw, settings.linkTemplate);
     var sample = raw.items && raw.items[0] ? Object.keys(raw.items[0]).sort().join(', ') : 'no items';

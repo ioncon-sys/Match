@@ -146,3 +146,19 @@ function parseSuperstoreSearch(json) {
   if (list.length && !out.length) throw new SourceError('Superstore', 'products had no names (format changed?)');
   return out;
 }
+
+/* ---------- Links a person taps (no automated reading) ---------- */
+
+function flippWebSearchUrl(query, postal) {
+  return 'https://flipp.com/search/' + encodeURIComponent(query) + '?postal_code=' +
+    encodeURIComponent(String(postal || '').replace(/\s/g, ''));
+}
+
+function superstoreWebSearchUrl(query) {
+  return 'https://www.realcanadiansuperstore.ca/search?search-bar=' + encodeURIComponent(query);
+}
+
+/** Safe HYPERLINK formula for a cell. */
+function linkFormula(url, label) {
+  return '=HYPERLINK("' + String(url).replace(/"/g, '%22') + '","' + String(label).replace(/"/g, "'") + '")';
+}
