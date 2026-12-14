@@ -79,6 +79,7 @@ test('setup builds every tab, installs the timers and marks the add-on as instal
   assert.deepStrictEqual(Object.keys(env.ss.sheets).sort(), Object.values(g.TAB).sort());
   assert.deepStrictEqual(env.triggers.map(t => t.getHandlerFunction()).sort(), ['dailyCheck', 'hourlyNewItems', 'onEditInstalled']);
   assert.match(getSetting(env, 'Add-on script'), /^Installed ✓ Last ran/);
+  assert.deepStrictEqual([env.ss.timeZone, env.ss.locale, env.ss.recalcEvery], ['America/Vancouver', 'en_CA', 'HOUR']);
   g.setup();
   assert.strictEqual(env.triggers.length, 3, 'running setup twice does not double the timers');
   // Every header formula the sheet needs is in place.
@@ -246,6 +247,7 @@ test('record trip: tallies savings, removes bought rows, keeps the List the same
   assert.strictEqual(listCell(env, 3, 'item'), '');
   assert.strictEqual(list.getMaxRows(), rowsBefore);
   assert.strictEqual(list.getRange(rowsBefore, g.L.bought + 1).getDataValidation(), 'checkbox', 'new rows have tick-boxes');
+  assert.ok(list.rules.length >= 3 && list.rules.every(r => r.ranges[0].getNumRows() === rowsBefore - 1), 'status colours cover every row');
   assert.match(g.recordTrip_(), /Tick "Bought"/);
 });
 

@@ -1652,14 +1652,22 @@ function applyOps_(ss, ops, index) {
 /**
  * Create any missing tabs, each in its usual place. Never deletes or rebuilds a tab that exists.
  * Settings is built first because dropdowns on other tabs point at it.
+ * A brand-new sheet is also set to Vancouver time (the formulas' "today" depends on it),
+ * Canadian date reading ("Dec 18"), and hourly recalculation so ads expire on time.
  */
 function ensureTabs_() {
   var ss = ss_();
+  var fresh = !ss.getSheetByName(TAB.settings) && !ss.getSheetByName(TAB.list);
   ['settings'].concat(TAB_ORDER).forEach(function (key) {
     if (ss.getSheetByName(TAB[key])) return;
     var before = TAB_ORDER.slice(0, TAB_ORDER.indexOf(key)).filter(function (k) { return ss.getSheetByName(TAB[k]); }).length;
     applyOps_(ss, layoutOps(key), before);
   });
+  if (fresh) {
+    ss.setSpreadsheetTimeZone(TZ);
+    ss.setSpreadsheetLocale('en_CA');
+    ss.setRecalculationInterval(SpreadsheetApp.RecalculationInterval.HOUR);
+  }
 }
 
 /**
@@ -1678,6 +1686,17 @@ function addRows_(tabKey, n) {
     copy.row = first; copy.rows = n;
     applyCellOp_(ss_(), sh, copy);
   });
+  // The colour rules were made for the old row range; remake them to cover the new rows too.
+  var rules = [];
+  layoutOps(tabKey).forEach(function (o) {
+    if (o.op !== 'condText' && o.op !== 'condFormula') return;
+    var copy = {};
+    Object.keys(o).forEach(function (k) { copy[k] = o[k]; });
+    if (o.row === 2) copy.rows = sh.getMaxRows() - 1;
+    var rule = applyCellOp_(ss_(), sh, copy);
+    if (rule) rules.unshift(rule);
+  });
+  if (rules.length) sh.setConditionalFormatRules(rules);
 }
 
 /** First row (from row 2) with nothing in column A. Adds rows if the tab is full. */

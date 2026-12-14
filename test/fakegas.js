@@ -126,6 +126,9 @@ class Spreadsheet {
   insertSheet(n) { return (this.sheets[n] = new Sheet(n, this)); }
   getRange(a1) { const m = /^'?([^'!]+)'?!(.+)$/.exec(a1); return this.sheets[m[1]].getRange(m[2]); }
   toast() {}
+  setSpreadsheetTimeZone(tz) { this.timeZone = tz; }
+  setSpreadsheetLocale(l) { this.locale = l; }
+  setRecalculationInterval(i) { this.recalcEvery = i; }
   getUrl() { return 'https://docs.google.com/spreadsheets/d/FAKE'; }
 
   // Stand-in for the sheet's own formulas: fills formula columns from the JavaScript twin.
@@ -218,7 +221,7 @@ function makeEnv(fetchHandler) {
   const trigger = (fn) => { const t = { getHandlerFunction: () => fn }; const b = new Proxy({}, { get: (_, p) => (p === 'create' ? () => { triggers.push(t); return t; } : () => b) }); return b; };
   const env = {
     console,
-    SpreadsheetApp: { getActive: () => ss, newDataValidation: dvBuilder, newConditionalFormatRule: cfBuilder, getUi: () => ({}) },
+    SpreadsheetApp: { getActive: () => ss, newDataValidation: dvBuilder, newConditionalFormatRule: cfBuilder, getUi: () => ({}), RecalculationInterval: { HOUR: 'HOUR' } },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },
     LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
