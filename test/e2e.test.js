@@ -459,3 +459,44 @@ test('automatic mode: staples are checked each run and alert by email once per a
   g.runAll('again');
   assert.strictEqual(env.mails.length, 1, 'no repeat email for the same ad');
 });
+
+test('automatic mode: the morning check costs one request, refreshes only when flyers changed, and flags a failure', () => {
+  let current = JSON.parse(JSON.stringify(flyers));
+  let broken = false;
+  const env = autoEnv(url => {
+    if (url.includes('/flyers?')) return broken ? jsonResponse('<html>blocked</html>') : jsonResponse(current);
+    return okHandler(url);
+  });
+  const g = env.ctx;
+  setSetting(env, 'Shopping days', dayName(3)); // today is not a shopping day
+  typeRow(env, 'List', g.L, 2, { item: 'flour' });
+
+  g.dailyCheck();                                // first morning: flyers are new to us, full refresh
+  const afterFirst = env.fetches.length;
+  assert.ok(afterFirst >= 2);
+  assert.match(getSetting(env, 'Add-on script'), /^Installed ✓/);
+
+  g.dailyCheck();                                // next morning, same flyers: one request, no refresh
+  assert.strictEqual(env.fetches.length, afterFirst + 1);
+
+  current.flyers[0].id = 777;                    // a new flyer appears
+  g.dailyCheck();
+  assert.ok(env.fetches.length > afterFirst + 2, 'refreshed after the flyers changed');
+
+  broken = true;                                 // Flipp stops answering properly
+  g.dailyCheck();
+  assert.match(getSetting(env, 'Add-on script'), /^PROBLEM: /);
+  assert.match(env.ss.getSheetByName('Status').dump(4), /Daily flyer check \| PROBLEM/);
+  assert.strictEqual(env.mails.length, 1);
+});
+
+test('check data sources reports each source in plain words and makes no requests in Links only mode', () => {
+  const env = linksEnv();
+  const g = env.ctx;
+  g.checkDataSources();
+  const status = env.ss.getSheetByName('Status').dump(4);
+  assert.match(status, /Flyer lookup \| OK .* Links only/);
+  assert.match(status, /Check: Superstore lookup \| OK .* Off \(optional\)/);
+  assert.match(status, /Check: Claude API key \| OK .* Not set yet/);
+  assert.strictEqual(env.fetches.length, 0);
+});

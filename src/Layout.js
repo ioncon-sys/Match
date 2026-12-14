@@ -75,7 +75,7 @@ var START_LINES = [
   ['3.  Tap "Search flyers". If another store has the same brand and size cheaper, type the price, pick the store, pick the ad\'s last day, and paste the link to the ad.', ''],
   ['4.  The sheet checks the deal against Superstore\'s Ad Match rules and your next shopping day, then fills in Status and Savings by itself.', ''],
   ['5.  At the till: open the Checkout tab and show the cashier the ad for each item.', ''],
-  ['6.  After shopping: tick Bought on the List for what you bought.', ''],
+  ['6.  After shopping: tick Bought on the List for what you bought. Those rows drop off Checkout; delete them when you like. (With the add-on, "Record this trip" on Checkout clears them and keeps a savings total.)', ''],
   ['', ''],
   ['What Status means', 'h'],
   ['Matched:  show this ad at the till on your next shopping day.', ''],
