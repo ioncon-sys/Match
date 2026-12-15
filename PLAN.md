@@ -15,7 +15,11 @@ The sections below are the original plan, kept for the record. What was actually
    automatic reader described below is still in the code, off, and has never been run against Flipp.
 3. **Superstore prices are typed.** Superstore's site returned "403 Forbidden" to an automated request.
 
-Checked: 44 automated tests pass; the rules in code agree with results recorded from the real sheet on 41 typed
+4. **There is a phone page (added Dec 15).** A web page served by the add-on, on top of the sheet: your list,
+   one item (add a deal), and what to show at the till. See README, "The phone page". It has been tested in a real
+   browser against the stand-in for Google Sheets, not yet inside Google.
+
+Checked: 61 automated tests pass (44 before the phone page); the rules in code agree with results recorded from the real sheet on 41 typed
 rows; the code generates exactly the formulas that are in the real sheet. An independent review of the add-on
 found seven bugs (answers sliding onto the wrong row after a row insert, year guessing for January dates,
 repairs that could wipe a column, double taps); all are fixed and the first two were re-tested in the real sheet.

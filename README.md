@@ -12,6 +12,9 @@ against Superstore's rules and your next shopping day, and builds the list to sh
 An optional add-on script adds the extras: recipes to list, remembering your product and price for each item,
 email alerts, price history and a savings tally. See [The optional add-on](#the-optional-add-on).
 
+There is also a **phone page**: the same list as three simple screens (your list, add a deal, what to show at
+the till), for when a spreadsheet on a phone is too fiddly. See [The phone page](#the-phone-page).
+
 See [COMPARISON.md](COMPARISON.md) for how this compares with Satiafy's price-match page.
 
 ## How a week goes
@@ -139,6 +142,8 @@ The Google Sheets app doesn't show custom menus, so the add-on uses tick-boxes:
 - **Checkout ▸ Record this trip:** saves the savings for every item ticked **Bought** and clears those rows.
 - **Recipe ▸ Add ingredients to List:** adds the pasted recipe's ingredients.
 
+For everything else on a phone, [the phone page](#the-phone-page) is easier than the Sheets app.
+
 ### When the add-on runs
 
 - A few seconds after anyone edits the List, Staples or Settings.
@@ -146,6 +151,55 @@ The Google Sheets app doesn't show custom menus, so the add-on uses tick-boxes:
 - Any time from the menu: **Price Match ▸ Run now**.
 
 It makes no web requests in this mode, except to the Claude API when you add a recipe.
+
+## The phone page
+
+A web page for your phones, built on top of the sheet. The sheet is still where everything is kept, so the page,
+the sheet and the Checkout tab always show the same thing, and you can use whichever is handy.
+
+- **Your list:** type an item and tap **Add**. Each item shows where it stands (Matched, Look up, No match...).
+  Tick an item when it is in the trolley.
+- **One item (add a deal):** tap an item. **Search Superstore** and **Search this week's flyers** open the same
+  searches as the sheet. Type the product and Superstore price, then the ad price, pick the store from a list
+  and the ad's last day from a calendar, and paste the ad's link. **Save**, and the verdict appears at the top.
+- **At the till:** each match with its price set large and an **Open the ad** button to show the cashier, then
+  Superstore's own sales and staples at a good price. **Record this trip** saves the savings and clears what you bought.
+
+Also: **Change day** when you are shopping on a different day this time, **Undo** after removing an item, and if the
+phone loses its signal in the store the last list it loaded stays on screen, marked with the time. On a computer
+the list and the till view sit side by side.
+
+**Look before you set it up:** open [`dist/preview.html`](dist/preview.html) in a browser. It is the real page with
+sample groceries and nothing saved.
+
+**Honest status:** the page has been tested in a real browser against a stand-in for Google Sheets, not yet inside
+Google. If it says it cannot reach the sheet the first time, note the message it shows.
+
+### Turn it on (about 5 minutes, on a computer)
+
+1. Do the add-on [set up](#set-up-about-10-minutes-on-a-computer) first, with the newest
+   [`dist/Code.gs`](dist/Code.gs) and [`dist/appsscript.json`](dist/appsscript.json). The page is inside `Code.gs`.
+2. In the Apps Script editor, click **Deploy ▸ New deployment**. Click the ⚙️ gear beside "Select type" and choose **Web app**.
+3. Set **Execute as: User accessing the web app** and **Who has access: Only myself**. Click **Deploy**
+   (allow the permissions if Google asks again).
+4. Copy the **Web app** address it shows (it ends in `/exec`). That is your page.
+5. Open the address on your phone, signed in to the same Google account. To get an icon like an app:
+   iPhone (Safari) **Share ▸ Add to Home Screen**; Android (Chrome) **⋮ ▸ Add to Home screen**.
+
+After pasting a newer `Code.gs` later: **Deploy ▸ Manage deployments ▸ ✏️ ▸ Version: New version ▸ Deploy**.
+The address stays the same.
+
+### Adding a second person
+
+1. Share the sheet with them as an **Editor** (the usual Share button in Google Sheets).
+2. **Deploy ▸ Manage deployments ▸ ✏️**, change **Who has access** to **Anyone with a Google account**, and **Deploy**.
+3. Send them the page's address. The first time, Google asks them to allow the script
+   ("Google hasn't verified this app" is normal: **Advanced ▸ Go to project ▸ Allow**).
+
+The page runs as whoever opens it, so only people the sheet is shared with can see or change the list.
+Anyone else who gets the address sees an error, not your groceries.
+
+Recipes and the Staples targets are still done in the sheet.
 
 ## Links only or Automatic
 
@@ -174,8 +228,9 @@ Superstore's site refuses automated requests, so shelf prices are typed, not fet
 ```
 npm test           # rules, typed deals, matching, picking, and full runs against a stand-in for Google Sheets
 npm run typecheck  # checks every Apps Script call against Google's type definitions
-npm run check      # both
-npm run bundle     # rebuild dist/Code.gs from src/
+npm run check      # both, then rebuilds the preview
+npm run bundle     # rebuild dist/Code.gs from src/ and web/page.html
+npm run preview    # rebuild dist/preview.html (the phone page with sample data)
 ```
 
 How the pieces fit:
@@ -194,7 +249,16 @@ How the pieces fit:
 back into `test/fixtures/live-formulas.json`, and re-record `formula-live.json` if the rule itself changed.
 The tests fail until the code and the sheet agree.
 
+**The phone page:** `web/page.html` is the whole page (styles and script in one file); `scripts/bundle.js` puts it
+into `dist/Code.gs` as the string `PAGE_HTML`, and `doGet` in `src/WebApp.js` serves it. The page calls the
+`page...` functions in `src/WebApp.js` through `google.script.run`. Those write only the cells a person would type
+in, under the same lock and layout check as the rest of the add-on, and read Status, Savings and the reasons back
+from the sheet's own columns. `test/webapp.test.js` checks those functions; `test/page.test.js` drives the page in
+Chromium (phone-sized) against them and is skipped where Playwright is not installed. The design follows the
+Hallmark "Ink" theme; its lint (`sloplint --scope app --render`) passes with no failures.
+The add-on's lock is the script lock, because a web app has no document lock.
+
 Rules and parsing are pure functions (`Util`, `Formulas`, `Layout`, `Match`, `Picker`, `Sources`, `Recipe`).
-Google-specific parts are `Net`, `Sheet`, `Run` and `Menu`. The Flipp test data in `test/fixtures` is hand-made in
+Google-specific parts are `Net`, `Sheet`, `Run`, `Menu` and `WebApp`. The Flipp test data in `test/fixtures` is hand-made in
 the shape Flipp's replies are believed to have; it is not real Flipp data. The add-on has been run only against
 the stand-in in `test/fakegas.js`, not yet inside Google Sheets.

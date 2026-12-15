@@ -94,6 +94,7 @@ function range(sh, r, c, nr, nc) {
     getDisplayValues: () => read(x => (x.v instanceof Date ? x.v.toISOString().slice(0, 10) : String(x.v))),
     getFormulas: () => read(x => x.f),
     getValue: () => read(x => x.v)[0][0],
+    getDisplayValue: () => { const v = read(x => x.v)[0][0]; return v instanceof Date ? v.toISOString().slice(0, 10) : String(v); },
     getFormula: () => sh.peek(r, c).f,
     setValues: (vals) => {
       if (vals.length !== nr || vals.some(row => row.length !== nc)) throw new Error(`setValues size mismatch on ${sh.name}: range ${nr}x${nc}, data ${vals.length}x${vals[0] && vals[0].length}`);
@@ -227,10 +228,12 @@ function makeEnv(fetchHandler) {
   const trigger = (fn) => { const t = { getHandlerFunction: () => fn }; const b = new Proxy({}, { get: (_, p) => (p === 'create' ? () => { triggers.push(t); return t; } : () => b) }); return b; };
   const env = {
     console,
-    SpreadsheetApp: { getActive: () => ss, newDataValidation: dvBuilder, newConditionalFormatRule: () => cfBuilder(), getUi: () => ({}), RecalculationInterval: { HOUR: 'HOUR' } },
+    SpreadsheetApp: { flush: () => {}, getActive: () => ss, newDataValidation: dvBuilder, newConditionalFormatRule: () => cfBuilder(), getUi: () => ({}), RecalculationInterval: { HOUR: 'HOUR' } },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },
-    LockService: { getDocumentLock: () => ({ tryLock: () => !state.lockBusy, releaseLock: () => {} }) },
+    // As in Google: a web app has no document lock, so the add-on must use the script lock.
+    LockService: { getDocumentLock: () => null, getScriptLock: () => ({ tryLock: () => !state.lockBusy, releaseLock: () => {} }) },
+    HtmlService: { createHtmlOutput: (html) => { const o = { html, meta: {}, setTitle: (t) => { o.title = t; return o; }, addMetaTag: (k, v) => { o.meta[k] = v; return o; }, getContent: () => html }; return o; } },
     Utilities: {
       sleep: () => {},
       formatDate: (d, tz, fmt) => fmt === 'yyyy-MM-dd'

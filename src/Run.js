@@ -24,7 +24,9 @@ function runNew(reason) { return withLock_(function () { return run_(reason || '
  * of working from rows that are about to move.
  */
 function withLock_(fn) {
-  var lock = LockService.getDocumentLock();
+  // The script lock, not the document lock: the phone page runs as a web app, where there is
+  // no document lock. This script belongs to one sheet, so it covers the same ground.
+  var lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) return 'The sheet is busy with another update. Try again in a minute.';
   try { return fn(); } finally { try { flushStatus_(); } finally { lock.releaseLock(); } }
 }

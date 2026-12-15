@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Price Match: the grocery list and what to show at the till</title>
+<meta name="description" content="Your grocery list, the flyer deals Superstore will match, and what to show the cashier.">
+<base target="_top">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Epilogue:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · shape: app screen · genre: editorial · theme: Ink (deal 3/3, seed phone-first-grocery-price-match-tool-4ebf·ca0487c9·2026-12-15·r0)
+ * nav: a top bar, the name and two tabs · signature: the till ticket, each match a ruled row with the ad price set large beside one Open the ad action · states: loading, empty, error, full · ink: paper
+ * axes: light/grotesk-sans/chromatic-teal · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R5 V3 · weakest: V, the first screen built for this sheet so there is no earlier run to differ from; cut the icons, the savings chart and the second colour */
+/* Hallmark · waive 22 · ink and greys at zero chroma · a till list is printed in plain black, like the receipt it sits beside */
+/* Hallmark · waive 39b · button.row__main is a whole list row, 64px tall, not a control in a toolbar · on a phone the row is the tap target for opening an item, sized like any list row under a thumb */
+/* Hallmark · dismissed F25 · the till screen sits behind the At the till tab on a phone and beside the list on a wide screen; nothing is cut */
+:root {
+  color-scheme: light;
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
+  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
+  --container: 40rem; --gutter: 24px; --gap-columns: 32px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+  --color-paper: oklch(99.5% 0.003 100); --color-paper-2: oklch(97% 0.004 100); --color-paper-3: oklch(94% 0.006 100);
+  --color-ink: oklch(16% 0 0); --color-ink-2: oklch(28% 0 0); --color-muted: oklch(44% 0 0);
+  --color-rule: oklch(89% 0.004 100); --color-rule-2: oklch(93.5% 0.003 100);
+  --color-accent: oklch(50% 0.095 188); --color-accent-ink: oklch(99.5% 0.003 100); --color-accent-soft: oklch(93% 0.05 190); --color-accent-soft-ink: oklch(27% 0.045 190);
+  --color-focus: oklch(50% 0.095 188);
+  --font-display: "Epilogue", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
+  --radius-card: 12px; --radius-input: 10px; --radius-pill: 999px; --rule-hair: 1px;
+  --tracking-display: -0.04em; --display-weight: 700;
+  --control-h: 40px; --bar-h: 56px;
+}
+@media (pointer: coarse) { :root { --control-h: 48px; } }
+@media (max-width: 40rem) { :root { --gutter: 16px; --gap-columns: 16px; } }
+@media (min-width: 64rem) { :root { --container: 72rem; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+html { scrollbar-color: var(--color-muted) var(--color-paper); scroll-padding-top: calc(var(--bar-h) + var(--space-md)); }
+body { margin: 0; background: var(--color-paper); color: var(--color-ink-2); font-family: var(--font-body); font-size: var(--text-md); line-height: 1.55; -webkit-font-smoothing: antialiased; caret-color: var(--color-accent); }
+::selection { background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.16em; }
+h1, h2, h3 { margin: 0; color: var(--color-ink); font-family: var(--font-display); font-weight: var(--display-weight); font-synthesis: none; letter-spacing: var(--tracking-display); line-height: 1.05; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+h1 { font-size: var(--text-lg); } h2 { font-size: var(--text-xl); } h3 { font-size: var(--text-lg); line-height: 1.2; }
+p { margin: 0; text-wrap: pretty; }
+ul { margin: 0; padding: 0; list-style: none; }
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; color: inherit; }
+.container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
+.num { font-variant-numeric: tabular-nums; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
+
+/* The bar */
+.bar { position: sticky; top: 0; z-index: var(--z-sticky-nav); background: var(--color-paper); border-bottom: var(--rule-hair) solid var(--color-ink); }
+.bar__in { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); min-height: var(--bar-h); }
+.tabs { display: flex; gap: var(--space-2xs); }
+.tab { min-height: var(--control-h); padding: 0 var(--space-sm); border: 0; border-radius: var(--radius-input); background: transparent; color: var(--color-ink-2); font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out); }
+.tab[aria-selected="true"] { background: var(--color-paper-3); color: var(--color-ink); box-shadow: inset 0 -2px 0 var(--color-ink); }
+.tab:active { background: var(--color-rule); }
+@media (hover: hover) { .tab:hover { background: var(--color-paper-2); } .tab[aria-selected="true"]:hover { background: var(--color-paper-3); } }
+
+/* Screens: one at a time on a phone, list and till side by side on a wide screen */
+.screens { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2xl); padding-block: var(--space-xl); }
+.view { display: none; }
+body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-view="till"] #view-till { display: grid; }
+.view { gap: var(--space-lg); align-content: start; }
+.view > h2 { margin-bottom: calc(var(--space-sm) * -1); }
+.view > h2:focus { outline: none; }
+@media (min-width: 64rem) {
+  .tabs { display: none; }
+  .screens { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  body[data-view="list"] #view-till, body[data-view="item"] #view-till, body[data-view="till"] #view-list { display: grid; }
+  #view-list .well, #view-list .foot { display: none; }
+}
+
+/* Buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: var(--control-h); padding: 0 var(--space-md); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-input); background: var(--color-paper-2); color: var(--color-ink); font-weight: 600; line-height: 1.2; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out); }
+.btn:active { transform: translateY(1px); background: var(--color-rule); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; transform: none; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn--primary { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
+.btn--primary:active { background: var(--color-muted); border-color: var(--color-muted); color: var(--color-paper); }
+.btn--plain { border-color: transparent; background: transparent; padding-inline: var(--space-xs); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.16em; }
+@media (hover: hover) {
+  .btn:hover { background: var(--color-paper-3); }
+  .btn--primary:hover { background: var(--color-ink-2); border-color: var(--color-ink-2); color: var(--color-paper); }
+  .btn--plain:hover { background: var(--color-paper-2); text-decoration-color: var(--color-accent); }
+  .btn:disabled:hover { background: var(--color-paper-2); }
+}
+
+/* Tags carry state and nothing else */
+.tag { display: inline-flex; flex-shrink: 0; align-items: center; padding: var(--space-2xs) var(--space-sm); border-radius: var(--radius-pill); background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-xs); font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.tag--in { background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }
+.tag--out { background: transparent; box-shadow: inset 0 0 0 var(--rule-hair) var(--color-muted); color: var(--color-ink-2); }
+.tag--on { background: var(--color-ink); color: var(--color-paper); }
+
+/* The well at the top of a screen: the trip, and what it saves */
+.well { display: grid; gap: var(--space-xs); padding: var(--space-md); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
+.well__top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.well__label { font-size: var(--text-sm); color: var(--color-ink-2); }
+.figure { color: var(--color-ink); font-family: var(--font-display); font-weight: 700; font-size: var(--text-xl); letter-spacing: var(--tracking-display); line-height: 1.05; font-variant-numeric: tabular-nums; }
+.figure--big { font-size: var(--text-3xl); font-variant-numeric: tabular-nums; }
+.figure--in { color: var(--color-accent); }
+.trip-form { display: grid; gap: var(--space-xs); padding-top: var(--space-xs); border-top: var(--rule-hair) solid var(--color-rule); }
+.trip-form__row { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: end; }
+.trip-form__row .field { flex: 1 1 10rem; }
+
+/* Fields */
+.field { display: grid; gap: var(--space-2xs); min-width: 0; align-content: start; }
+.field > label, .legend-like { font-size: var(--text-sm); color: var(--color-ink); }
+.input { width: 100%; min-width: 0; min-height: var(--control-h); padding: 0 var(--space-sm); border: var(--rule-hair) solid var(--color-muted); border-radius: var(--radius-input); background: var(--color-paper); color: var(--color-ink); font-size: var(--text-md); outline: 2px solid transparent; outline-offset: -3px; transition: background-color var(--dur-micro) var(--ease-out); }
+.input::placeholder { color: var(--color-muted); opacity: 1; }
+.input:focus-visible { outline-color: var(--color-focus); border-color: var(--color-ink-2); }
+.input[aria-invalid="true"] { border-color: var(--color-error); }
+.input:disabled { opacity: 0.55; cursor: not-allowed; }
+@media (hover: hover) { .input:hover:not(:disabled) { background: var(--color-paper-2); } }
+.help { min-height: 1lh; font-size: var(--text-sm); color: var(--color-muted); }
+.help--error { color: var(--color-error); }
+.help--loose:empty { min-height: 0; }
+.check { display: flex; align-items: center; gap: var(--space-sm); min-height: 44px; cursor: pointer; }
+.check input, .tick input { width: 22px; height: 22px; margin: 0; accent-color: var(--color-ink); flex-shrink: 0; cursor: pointer; }
+
+/* Add an item */
+.add { display: grid; gap: var(--space-2xs); }
+.add__row { display: flex; gap: var(--space-xs); }
+.add__row .input { flex: 1; }
+
+/* A line that reports what just happened, with a way back */
+.note { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: var(--space-xs) var(--space-sm); background: var(--color-paper-2); border-radius: var(--radius-input); color: var(--color-ink); }
+.note--error { background: transparent; box-shadow: inset 0 0 0 var(--rule-hair) var(--color-error); }
+.band { padding: var(--space-sm) var(--space-md); background: var(--color-ink); color: var(--color-paper); border-radius: var(--radius-card); }
+.band strong { font-weight: 700; }
+
+/* The ruled list */
+.ruled { border-top: var(--rule-hair) solid var(--color-ink); }
+.ruled > li { border-bottom: var(--rule-hair) solid var(--color-rule); }
+.row { display: flex; align-items: center; gap: var(--space-xs); }
+.tick { display: grid; place-items: center; flex-shrink: 0; width: 44px; min-height: 44px; margin-left: calc(var(--space-sm) * -1); cursor: pointer; }
+.row__main { display: flex; flex: 1; align-items: center; gap: var(--space-sm); min-width: 0; min-height: 64px; padding: var(--space-sm) 0; border: 0; border-radius: var(--radius-input); background: transparent; text-align: left; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out); }
+.row__main:focus-visible { outline-offset: -2px; }
+.row__main:active { background: var(--color-paper-3); }
+@media (hover: hover) { .row__main:hover { background: var(--color-paper-2); } }
+.row__text { display: grid; flex: 1; gap: var(--space-3xs); min-width: 0; }
+.row__name { color: var(--color-ink); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.row__line { font-size: var(--text-sm); line-height: 1.4; color: var(--color-ink-2); overflow-wrap: anywhere; }
+.row--bought .row__name { font-weight: 400; color: var(--color-muted); text-decoration: line-through; }
+.row--wait { opacity: 0.55; }
+.group { display: grid; gap: var(--space-sm); }
+.group__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); }
+
+/* The till ticket */
+.ticket > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--space-xs); align-items: start; padding: var(--space-sm) 0 var(--space-md); }
+.ticket__name { padding-top: var(--space-xs); color: var(--color-ink); font-size: var(--text-lg); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.ticket__price { padding-top: var(--space-2xs); font-size: var(--text-2xl); }
+.ticket__body { grid-column: 2 / -1; display: grid; gap: var(--space-sm); justify-items: start; }
+.ticket__meta { line-height: 1.45; }
+.ticket--plain > li { grid-template-columns: minmax(0, 1fr) auto; }
+.ticket--plain .ticket__body { grid-column: 1 / -1; }
+.ticket--bought .ticket__name, .ticket--bought .ticket__price { color: var(--color-muted); text-decoration: line-through; font-weight: 400; }
+
+/* The item screen */
+.item-head { display: grid; gap: var(--space-sm); }
+.item-head__title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.steps { display: grid; gap: var(--space-lg); }
+.step { display: grid; gap: var(--space-sm); min-width: 0; margin: 0; padding: var(--space-lg) 0 0; border: 0; border-top: var(--rule-hair) solid var(--color-ink); }
+.step > legend { float: left; width: 100%; padding: 0; margin-bottom: var(--space-sm); color: var(--color-ink); font-family: var(--font-display); font-size: var(--text-lg); font-weight: 700; letter-spacing: var(--tracking-display); line-height: 1.2; }
+.step > legend + * { clear: both; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
+.actions--end { justify-content: flex-end; padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
+.back { margin-left: calc(var(--space-xs) * -1); }
+#view-item { gap: var(--space-md); }
+
+/* Loading, and the line at the foot */
+.skel { display: grid; gap: var(--space-md); padding: var(--space-md) 0; }
+.skel > span { display: block; height: 1.1em; border-radius: var(--space-2xs); background: var(--color-paper-3); }
+.skel > span:nth-child(2n) { width: 62%; background: var(--color-paper-2); }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); font-size: var(--text-sm); color: var(--color-muted); }
+.empty { display: grid; gap: var(--space-sm); justify-items: start; padding: var(--space-lg) 0; }
+.empty strong { color: var(--color-ink); font-weight: 600; }
+</style>
+</head>
+<body data-view="list">
+<header class="bar">
+  <div class="bar__in container">
+    <h1>Price Match</h1>
+    <div class="tabs" role="tablist" aria-label="Screens">
+      <button class="tab" type="button" role="tab" id="tab-list" aria-controls="view-list" aria-selected="true">List</button>
+      <button class="tab" type="button" role="tab" id="tab-till" aria-controls="view-till" aria-selected="false" tabindex="-1">At the till</button>
+    </div>
+  </div>
+</header>
+
+<main class="screens container">
+  <noscript><p class="band">This page needs JavaScript switched on. The same list is in the Google Sheet.</p></noscript>
+  <section class="view" id="view-list" role="tabpanel" aria-labelledby="tab-list"></section>
+  <section class="view" id="view-item" aria-label="One item"></section>
+  <section class="view" id="view-till" role="tabpanel" aria-labelledby="tab-till"></section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- Talking to the sheet ---------- */
+
+  var CACHE_KEY = 'price-match-state-v1';
+  var S = null;            // the last answer from the sheet
+  var loadedAt = 0;        // when that answer arrived
+  var stale = '';          // set when a refresh failed and an older list is showing
+  var loading = true;
+  var view = 'list';
+  var open = null;         // the item on the item screen: { row, item }
+  var adding = [];         // names typed but not yet saved
+  var ticks = {};          // Bought ticks not yet saved, by key
+  var note = null;         // { text, error, undo } shown under the add box
+  var tripOpen = '', confirmTrip = false, saving = 0; // tripOpen: which screen's change-day form is open
+  var queue = Promise.resolve();
+
+  function call(name, args) {
+    return new Promise(function (resolve, reject) {
+      var g = window.google;
+      if (!g || !g.script || !g.script.run) { reject(new Error('This page only works when opened from its Google link.')); return; }
+      var run = g.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(e instanceof Error ? e : new Error(String((e && e.message) || e))); });
+      run[name].apply(run, args || []);
+    });
+  }
+
+  /** Changes go one at a time, in the order they were made. */
+  function send(name, args) {
+    saving++;
+    var p = queue.then(function () { return call(name, args); });
+    queue = p.then(function (state) { saving--; take(state); }, function () { saving--; });
+    return p;
+  }
+
+  function take(state) {
+    if (!state || !state.ok) return;
+    S = state; loadedAt = Date.now(); stale = ''; loading = false;
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: loadedAt, state: state })); } catch (e) { /* private mode */ }
+  }
+
+  /** Asks for the current list, after any change still on its way, so an older answer never lands on top of a newer one. */
+  function refresh() {
+    var p = queue.then(function () { return call('pageLoad'); });
+    queue = p.then(take, function () {});
+    return p.then(function () { render(); }, function (e) {
+      loading = false;
+      stale = e.message || 'No answer from the sheet.';
+      render();
+    });
+  }
+
+  /* ---------- Small helpers ---------- */
+
+  function h(tag, props) {
+    var el = document.createElement(tag), k, i;
+    for (k in props || {}) {
+      var v = props[k];
+      if (v === false || v === null || v === undefined) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else if (v === true) el.setAttribute(k, '');
+      else el.setAttribute(k, v);
+    }
+    for (i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, kid) {
+    if (kid === null || kid === undefined || kid === false) return;
+    if (Array.isArray(kid)) { kid.forEach(function (x) { add(el, x); }); return; }
+    el.append(kid);
+  }
+  function $(id) { return document.getElementById(id); }
+  function money(n) { return typeof n === 'number' ? '$' + n.toFixed(2) : ''; }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function sentence(s) { s = String(s || '').trim(); if (!s) return ''; s = s.charAt(0).toUpperCase() + s.slice(1); return /[.!?]$/.test(s) ? s : s + '.'; }
+  function keyOf(it) { return it.row + '|' + it.item; }
+  function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  function isBought(it) { var k = keyOf(it); return k in ticks ? ticks[k] : it.bought; }
+  function items() { return (S && S.items) || []; }
+  function find(ref) {
+    if (!ref) return null;
+    var all = items(), i;
+    for (i = 0; i < all.length; i++) if (all[i].row === ref.row && all[i].item === ref.item) return all[i];
+    for (i = 0; i < all.length; i++) if (all[i].item === ref.item) return all[i];
+    return null;
+  }
+  function tag(status) {
+    var kind = { 'Matched': 'tag--in', 'Shop early': 'tag--on', 'Source down': 'tag--on', 'Superstore sale': '' }[status];
+    return h('span', { class: 'tag ' + (kind === undefined ? 'tag--out' : kind), text: status || 'Checking' });
+  }
+  function dealText(it) {
+    if (it.best === '' || !it.store) return '';
+    var where = it.status === 'Superstore sale' ? 'Superstore, its own sale,' : it.store;
+    return money(it.best) + ' at ' + where + (it.validText ? ' until ' + it.validText : '');
+  }
+  /** One line under an item's name: the deal when there is one, else what to do next. */
+  function lineFor(it) {
+    var deal = dealText(it);
+    if (it.status === 'Matched' || it.status === 'Shop early') return deal + (typeof it.savings === 'number' ? '. Save ' + money(it.savings) : '');
+    if (it.status === 'Superstore sale') return deal || it.why;
+    if (it.status === 'Look up') return it.product || 'Flyers not checked yet';
+    return it.why || deal || it.product;
+  }
+  /** The full verdict on the item screen: the deal, then the sheet's own reasons. */
+  function verdict(it) {
+    var ok = it.status === 'Matched' || it.status === 'Shop early', parts = [];
+    if (ok) {
+      parts.push(sentence(dealText(it)));
+      if (typeof it.savings === 'number') parts.push('You save ' + money(it.savings) + (it.qty > 1 ? ' on ' + it.qty + '.' : '.'));
+      String(it.flag || '').split(';').forEach(function (f) { if (f.trim()) parts.push(sentence(f)); });
+    } else if (it.why) parts.push(sentence(it.why));
+    if (it.hist) parts.push(sentence(it.hist));
+    return parts.join(' ');
+  }
+  function button(label, props, onclick) {
+    return h('button', Object.assign({ type: 'button', class: 'btn', text: label, onclick: onclick }, props || {}));
+  }
+  function busy(btn, label) {
+    var was = btn.textContent;
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = label;
+    return function () { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = was; };
+  }
+
+  /* ---------- Moving between screens ---------- */
+
+  function go(next, ref, quiet) {
+    view = next; open = next === 'item' ? ref : null;
+    tripOpen = ''; confirmTrip = false;
+    if (!quiet) remember();
+    render();
+    window.scrollTo(0, 0);
+    var title = $('view-' + next).querySelector('h2');
+    if (title) title.focus({ preventScroll: true });
+  }
+  /** The screen goes in the address, so the phone's Back button returns to the list instead of leaving. */
+  function remember() {
+    var hash = view === 'till' ? 'till' : view === 'item' ? 'item' : '';
+    try {
+      var g = window.google;
+      if (g && g.script && g.script.history) g.script.history.push({ view: view }, {}, hash);
+      else history.pushState({ view: view }, '', hash ? '#' + hash : location.pathname + location.search);
+    } catch (e) { /* the address stays as it was */ }
+  }
+  function back(hash) { go(hash === 'till' ? 'till' : 'list', null, true); }
+
+  /* ---------- The well: the next trip and what it saves ---------- */
+
+  function tripLine() {
+    return S.shopDayText ? 'Next trip ' + S.shopDayText + (S.oneOff ? ' (this time only)' : '') : 'Next trip';
+  }
+  function summaryLine() {
+    var s = S.summary, out = [];
+    if (s.todo) out.push(plural(s.todo, 'item', 'items') + ' not looked up yet.');
+    if (s.ended) out.push(plural(s.ended, 'ad has', 'ads have') + ' ended: check this week’s flyers.');
+    return out.join(' ');
+  }
+  function tripForm(where) {
+    var input = h('input', { class: 'input', type: 'date', id: 'trip-day-' + where, name: 'trip-day', min: S.today, value: S.oneOff || S.shopDay || '', 'aria-describedby': 'trip-help-' + where });
+    var help = h('p', { class: 'help', id: 'trip-help-' + where, text: 'Ads are checked against this day.' });
+    var set = function (day, btn) {
+      var done = busy(btn, 'Saving…');
+      send('pageSetTrip', [day]).then(function (state) {
+        if (state.error) { done(); help.textContent = state.error; help.className = 'help help--error'; return; }
+        tripOpen = ''; render();
+      }, function (e) { done(); help.textContent = 'That did not save. ' + e.message; help.className = 'help help--error'; });
+    };
+    return h('form', { class: 'trip-form', novalidate: true, onsubmit: function (e) { e.preventDefault(); set(input.value, e.submitter || e.target.querySelector('button')); } },
+      h('div', { class: 'trip-form__row' },
+        h('div', { class: 'field' }, h('label', { for: 'trip-day-' + where, text: 'Shopping day this time' }), input),
+        h('button', { class: 'btn', type: 'submit', text: 'Use this day' }),
+        S.oneOff ? button('Back to usual days', { class: 'btn btn--plain' }, function (e) { set('', e.currentTarget); }) : null),
+      help);
+  }
+  function well(where) {
+    var s = S.summary, big = where === 'till', isOpen = tripOpen === where;
+    var figure = s.matched
+      ? [h('p', { class: 'figure num' + (big ? ' figure--big' : '') + ' figure--in', text: money(s.savings) }),
+         h('p', { class: 'well__label', text: 'to save on ' + plural(s.matched, 'item', 'items') + ' with Ad Match' })]
+      : [h('p', { class: 'figure' + (big ? ' figure--big' : ''), text: 'No price matches yet' })];
+    var rest = summaryLine();
+    return h('div', { class: 'well' },
+      h('div', { class: 'well__top' },
+        h('p', { class: 'well__label', text: tripLine() }),
+        button(isOpen ? 'Close' : 'Change day', { class: 'btn btn--plain', 'aria-expanded': String(isOpen), 'data-k': 'trip-' + where }, function () { tripOpen = isOpen ? '' : where; render(); if (tripOpen) $('trip-day-' + where).focus(); })),
+      figure,
+      rest ? h('p', { class: 'well__label', text: rest }) : null,
+      isOpen ? tripForm(where) : null);
+  }
+
+  function banners() {
+    var out = [];
+    if (S && S.warning) out.push(h('p', { class: 'band', role: 'alert' }, h('strong', { text: 'Don’t trust this list yet. ' }), S.warning.replace(/^Don.t trust this list:\s*/i, '').replace(/^./, function (c) { return c.toUpperCase(); })));
+    if (stale && S) out.push(h('p', { class: 'note note--error', role: 'status', text: 'Could not update: ' + stale + ' This is the list from ' + clock(loadedAt) + '.' }));
+    return out;
+  }
+  function foot() {
+    var text = saving ? 'Saving…' : loading ? 'Updating…' : loadedAt ? 'Updated ' + clock(loadedAt) : '';
+    return h('div', { class: 'foot' }, h('p', { role: 'status', text: text }),
+      button('Refresh', { class: 'btn btn--plain' }, function (e) { var done = busy(e.currentTarget, 'Refreshing…'); refresh().then(done, done); }));
+  }
+  function skeleton() {
+    return h('div', { class: 'skel', 'aria-busy': 'true', 'aria-label': 'Loading the list' }, h('span'), h('span'), h('span'), h('span'), h('span'), h('span'));
+  }
+  function broken(title) {
+    var text = S && S.problem ? S.problem : stale;
+    return [h('h2', { tabindex: '-1', text: title }),
+      h('div', { class: 'empty', role: 'alert' },
+        h('p', null, h('strong', { text: S && S.problem ? 'The sheet needs fixing before this page can use it.' : 'Could not reach the sheet.' })),
+        h('p', { text: text }),
+        button('Try again', null, function (e) { var done = busy(e.currentTarget, 'Trying…'); refresh().then(done, done); }))];
+  }
+
+  /* ---------- Screen: the list ---------- */
+
+  function tickBox(it, where) {
+    var box = h('input', { type: 'checkbox', 'aria-label': 'Bought: ' + it.item, checked: isBought(it), 'data-k': where + '-tick-' + keyOf(it) });
+    box.addEventListener('change', function () {
+      var k = keyOf(it), want = box.checked;
+      ticks[k] = want; render();
+      send('pageSetBought', [it.row, it.item, want]).then(function (state) {
+        if (ticks[k] === want) delete ticks[k];
+        if (state.error) note = { text: state.error, error: true };
+        render();
+      }, function (e) {
+        delete ticks[k];
+        note = { text: 'That tick did not save. ' + e.message, error: true };
+        render();
+      });
+    });
+    return h('label', { class: 'tick' }, box);
+  }
+  function listRow(it) {
+    var bought = isBought(it);
+    return h('li', { class: 'row' + (bought ? ' row--bought' : '') },
+      tickBox(it, 'list'),
+      h('button', { class: 'row__main', type: 'button', 'data-k': 'row-' + keyOf(it), onclick: function () { go('item', { row: it.row, item: it.item }); } },
+        h('span', { class: 'row__text' },
+          h('span', { class: 'row__name', text: it.item + (it.qty > 1 ? ' (' + it.qty + ')' : '') }),
+          bought ? null : h('span', { class: 'row__line', text: lineFor(it) })),
+        tag(bought ? 'Bought' : it.status)));
+  }
+  function addForm() {
+    var input = h('input', { class: 'input', id: 'add-item', name: 'item', type: 'text', autocomplete: 'off', autocapitalize: 'none', enterkeyhint: 'done', maxlength: '80', placeholder: 'corn flour' });
+    return h('form', { class: 'add', novalidate: true, onsubmit: function (e) {
+      e.preventDefault();
+      var name = input.value.replace(/\s+/g, ' ').trim();
+      if (!name) { note = { text: 'Type an item first.', error: true }; render(); $('add-item').focus(); return; }
+      input.value = ''; adding.push(name); note = null; render(); $('add-item').focus();
+      var done = function () { adding.splice(adding.indexOf(name), 1); };
+      send('pageAddItem', [name]).then(function (state) {
+        done();
+        if (state.error) note = { text: state.error, error: true };
+        else if (state.message) note = { text: state.message };
+        render();
+      }, function (e) { done(); note = { text: name + ' was not added. ' + e.message, error: true }; render(); });
+    } },
+      h('label', { for: 'add-item', text: 'Add an item' }),
+      h('div', { class: 'add__row' }, input, h('button', { class: 'btn btn--primary', type: 'submit', text: 'Add' })));
+  }
+  function noteLine() {
+    if (!note) return null;
+    return h('div', { class: 'note' + (note.error ? ' note--error' : ''), role: note.error ? 'alert' : 'status' },
+      h('p', { text: note.text }),
+      note.undo ? button('Undo', { class: 'btn btn--plain' }, note.undo) : null);
+  }
+  function renderList() {
+    var el = $('view-list'), keep = document.activeElement && document.activeElement.id === 'add-item' ? $('add-item').value : null;
+    el.replaceChildren();
+    if (!S || S.problem) {
+      if (loading) add(el, [h('h2', { tabindex: '-1', text: 'Your list' }), skeleton()]);
+      else add(el, broken('Your list'));
+      return;
+    }
+    var all = items(), todo = all.filter(function (it) { return !isBought(it); }), got = all.filter(isBought);
+    var rows = todo.map(listRow).concat(adding.map(function (name) {
+      return h('li', { class: 'row row--wait' }, h('span', { class: 'tick' }), h('span', { class: 'row__main' },
+        h('span', { class: 'row__text' }, h('span', { class: 'row__name', text: name })), h('span', { class: 'tag tag--out', text: 'Adding' })));
+    }));
+    add(el, [
+      h('h2', { tabindex: '-1', text: 'Your list' }),
+      banners(), well('list'), addForm(), noteLine(),
+      rows.length ? h('ul', { class: 'ruled' }, rows)
+        : h('div', { class: 'empty' }, h('p', null, h('strong', { text: got.length ? 'Everything on the list is bought.' : 'Your list is empty.' })),
+            h('p', { text: 'Add the next thing you need in the box above. Anyone with this page can add to the same list.' })),
+      got.length ? h('div', { class: 'group' },
+        h('div', { class: 'group__head' }, h('h3', { text: 'Bought' }),
+          button('Finish the trip', { class: 'btn btn--plain' }, function () { go('till'); })),
+        h('ul', { class: 'ruled' }, got.map(listRow))) : null,
+      foot()
+    ]);
+    if (keep !== null) { $('add-item').value = keep; $('add-item').focus(); }
+  }
+
+  /* ---------- Screen: one item (add a deal) ---------- */
+
+  var PRICE = /^\$?\s*\d+([.,]\d{1,2})?$/;
+
+  function field(id, label, input, helpText, loose) {
+    var base = loose ? 'help help--loose' : 'help';
+    var help = h('p', { class: base, id: id + '-help', text: helpText || '' });
+    input.id = id; input.name = id; input.classList.add('input');
+    input.setAttribute('aria-describedby', help.id);
+    return { wrap: h('div', { class: 'field' }, h('label', { for: id, text: label }), input, help), input: input, help: help, text: helpText || '',
+      fail: function (msg) { help.textContent = msg; help.className = base + ' help--error'; input.setAttribute('aria-invalid', 'true'); },
+      clear: function () { help.textContent = this.text; help.className = base; input.removeAttribute('aria-invalid'); } };
+  }
+  function storePicker(it) {
+    var sel = h('select', { autocomplete: 'off' }, h('option', { value: '', text: 'Choose a store' }));
+    var yes = h('optgroup', { label: 'Stores Superstore matches' }), no = h('optgroup', { label: 'Not matched by Superstore' }), seen = {};
+    (S.stores || []).forEach(function (s) {
+      seen[s.name] = true;
+      var o = h('option', { value: s.name, text: s.name });
+      if (s.kind === 'ss') sel.append(o); else (s.kind === 'no' ? no : yes).append(o);
+    });
+    if (yes.children.length) sel.append(yes);
+    if (no.children.length) sel.append(no);
+    if (it.store && !seen[it.store]) sel.append(h('option', { value: it.store, text: it.store }));
+    sel.value = it.store || '';
+    return sel;
+  }
+  function itemHead(it) {
+    var text = verdict(it);
+    return h('div', { class: 'item-head', id: 'item-head' },
+      h('div', { class: 'item-head__title' }, h('h2', { tabindex: '-1', text: it.item }), tag(isBought(it) ? 'Bought' : it.status)),
+      text ? h('p', { role: 'status', text: text }) : null);
+  }
+  function renderItem() {
+    var el = $('view-item'), it = find(open);
+    el.replaceChildren();
+    if (!it) { go('list', null, true); return; }
+    open = { row: it.row, item: it.item };
+    var auto = !!S.auto;
+    var f = {
+      product: field('f-product', 'Exact product (brand and size)', h('input', { type: 'text', autocomplete: 'off', maxlength: '120', value: it.product }), 'As on the shelf label, like Maseca corn flour 1 kg.'),
+      ss: field('f-ss', 'Superstore price ($)', h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: it.ss === '' ? '' : it.ss.toFixed(2) })),
+      qty: field('f-qty', 'How many', h('input', { type: 'number', inputmode: 'numeric', min: '1', max: '99', step: '1', value: String(it.qty) }), '', true),
+      best: field('f-best', 'Ad price ($)', h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: it.best === '' ? '' : it.best.toFixed(2), disabled: auto })),
+      store: field('f-store', 'Store', storePicker(it), '', true),
+      valid: field('f-valid', 'Last day of the ad', h('input', { type: 'date', value: it.valid || '', disabled: auto }), it.valid || !it.validText ? '' : 'The sheet has “' + it.validText + '”, which is not a date. Pick the day again.', true),
+      link: field('f-link', 'Link to the ad', h('input', { type: 'url', inputmode: 'url', autocomplete: 'off', autocapitalize: 'none', maxlength: '500', placeholder: 'https://flipp.com/…', value: it.link, disabled: auto }), 'Paste the ad’s address, so you can show the cashier.')
+    };
+    if (auto) f.store.input.disabled = true;
+    var staple = h('input', { type: 'checkbox', id: 'f-staple', name: 'staple', checked: it.staple });
+    var problem = h('p', { class: 'note note--error', role: 'alert', hidden: true });
+    var saveBtn = h('button', { class: 'btn btn--primary', type: 'submit', text: 'Save' });
+
+    var check = function (x) {
+      var v = x.input.value.trim();
+      if (v && !PRICE.test(v)) { x.fail('Type the price as a number, like 4.49.'); return false; }
+      x.clear(); return true;
+    };
+    [f.ss, f.best].forEach(function (x) {
+      var touched = false;
+      x.input.addEventListener('blur', function () { touched = true; check(x); });
+      x.input.addEventListener('input', function () { if (touched) check(x); });
+    });
+    var values = function () {
+      return { qty: Number(f.qty.input.value) || 1, staple: staple.checked, product: f.product.input.value, ss: f.ss.input.value,
+        best: f.best.input.value, store: f.store.input.value, valid: f.valid.input.value, link: f.link.input.value.trim() };
+    };
+    var fail = function (msg) {
+      var where = /Superstore price/.test(msg) ? f.ss : /ad price/.test(msg) ? f.best : /last day/.test(msg) ? f.valid : /ad link/.test(msg) ? f.link : null;
+      if (where) { where.fail(msg); where.input.focus(); return; }
+      problem.textContent = msg; problem.hidden = false;
+    };
+    var save = function (d, btn, label) {
+      problem.hidden = true;
+      var done = busy(btn, label);
+      send('pageSaveItem', [it.row, it.item, d]).then(function (state) {
+        if (state.error) { done(); fail(state.error); return; }
+        $('view-item').replaceChildren(); // draw the item again from what the sheet now says
+        render();
+        window.scrollTo(0, 0);
+        $('view-item').querySelector('h2').focus({ preventScroll: true });
+      }, function (e) { done(); fail('That did not save. ' + e.message); });
+    };
+
+    var form = h('form', { class: 'steps', novalidate: true, onsubmit: function (e) {
+      e.preventDefault();
+      var okSs = check(f.ss), okBest = check(f.best);
+      if (!okSs) { f.ss.input.focus(); return; }
+      if (!okBest) { f.best.input.focus(); return; }
+      var link = f.link.input.value.trim();
+      if (link && !/^https?:\/\/\S+$/i.test(link)) { f.link.fail('The ad link should start with https:// and have no spaces.'); f.link.input.focus(); return; }
+      f.link.clear();
+      save(values(), saveBtn, 'Saving…');
+    } },
+      h('fieldset', { class: 'step' },
+        h('legend', { text: '1. Your product at Superstore' }),
+        h('div', { class: 'actions' }, h('a', { class: 'btn', href: it.superstoreUrl, target: '_blank', rel: 'noopener', text: 'Search Superstore' })),
+        f.product.wrap,
+        h('div', { class: 'pair' }, f.ss.wrap, f.qty.wrap)),
+      h('fieldset', { class: 'step' },
+        h('legend', { text: '2. A cheaper ad for the same thing' }),
+        auto ? h('p', { class: 'help', text: 'Automatic flyer lookup is on, so the sheet fills in the deal itself.' }) : null,
+        h('div', { class: 'actions' }, h('a', { class: 'btn', href: it.flyersUrl, target: '_blank', rel: 'noopener', text: 'Search this week’s flyers' })),
+        h('p', { text: 'It only counts for the same brand and size at a plain price: not a member, multi-buy, clearance or online-only price.' }),
+        h('div', { class: 'pair' }, f.best.wrap, f.store.wrap),
+        f.valid.wrap, f.link.wrap),
+      h('label', { class: 'check', for: 'f-staple' }, staple, h('span', { text: 'A staple: watch its price every week' })),
+      problem,
+      h('div', { class: 'actions' }, saveBtn,
+        it.best !== '' || it.store || it.valid || it.link ? button('Clear the deal', { disabled: auto }, function (e) {
+          var d = values(); d.best = ''; d.store = ''; d.valid = ''; d.link = '';
+          save(d, e.currentTarget, 'Clearing…');
+        }) : null),
+      h('div', { class: 'actions actions--end' },
+        button('Remove from the list', { class: 'btn btn--plain' }, function (e) { removeItem(it, e.currentTarget); })));
+
+    add(el, [h('div', { class: 'actions' }, button('Back to the list', { class: 'btn btn--plain back' }, function () { go('list'); })), banners(), itemHead(it), form]);
+  }
+  function removeItem(it, btn) {
+    var done = busy(btn, 'Removing…');
+    var copy = { item: it.item, qty: it.qty, staple: it.staple, bought: it.bought, product: it.product, ss: it.ss, best: it.best, store: it.store, valid: it.valid, link: it.link };
+    send('pageRemoveItem', [it.row, it.item]).then(function (state) {
+      if (state.error) { done(); note = { text: state.error, error: true }; go('list'); return; }
+      var mine = note = { text: it.item + ' is off the list.', undo: function () {
+        note = { text: 'Putting ' + it.item + ' back…' }; render();
+        send('pageRestoreItem', [copy]).then(function (st) { note = st.error ? { text: st.error, error: true } : null; render(); },
+          function (e) { note = { text: 'Could not put it back. ' + e.message, error: true }; render(); });
+      } };
+      setTimeout(function () { if (note === mine) { note = null; render(); } }, 10000);
+      go('list');
+    }, function (e) { done(); note = { text: 'That did not save. ' + e.message, error: true }; go('list'); });
+  }
+
+  /* ---------- Screen: at the till ---------- */
+
+  function ticketRow(it) {
+    var bought = isBought(it), meta = [];
+    var sale = it.status === 'Superstore sale';
+    meta.push(sentence((sale ? 'Superstore’s own sale' : it.store || 'Store not set') + (it.validText ? ', until ' + it.validText : '')));
+    if (it.qty > 1) meta.push('Buying ' + it.qty + '.');
+    if (it.ss !== '' && !sale) meta.push('Superstore price ' + money(it.ss) + (it.qty > 1 ? ' each.' : '.'));
+    if (typeof it.savings === 'number') meta.push('You save ' + money(it.savings) + '.');
+    return h('li', { class: bought ? 'ticket--bought' : '' },
+      tickBox(it, 'till'),
+      h('p', { class: 'ticket__name', text: it.product || it.item }),
+      h('p', { class: 'ticket__price figure num', text: money(it.best) }),
+      h('div', { class: 'ticket__body' },
+        h('p', { class: 'ticket__meta', text: meta.join(' ') }),
+        it.status === 'Superstore sale' ? null
+          : it.link ? h('a', { class: 'btn', href: it.link, target: '_blank', rel: 'noopener', text: 'Open the ad' })
+          : button('Add the ad link', null, function () { go('item', { row: it.row, item: it.item }); })));
+  }
+  function section(title, list, hint, plain) {
+    if (!list.length) return null;
+    return h('div', { class: 'group' }, h('h3', { text: title }), hint ? h('p', { text: hint }) : null, h('ul', { class: 'ruled ticket' + (plain ? ' ticket--plain' : '') }, list));
+  }
+  function stockRow(s) {
+    return h('li', null,
+      h('p', { class: 'ticket__name', text: s.name }),
+      h('p', { class: 'ticket__price figure num', text: money(s.price) }),
+      h('div', { class: 'ticket__body' },
+        h('p', { class: 'ticket__meta', text: sentence(s.store + (s.validText ? ', until ' + s.validText : '')) }),
+        s.link ? h('a', { class: 'btn', href: s.link, target: '_blank', rel: 'noopener', text: 'Open the ad' }) : null));
+  }
+  function tripBox() {
+    var n = items().filter(isBought).length, year = S.year;
+    var yearLine = year && year.trips ? 'Saved so far in ' + S.today.slice(0, 4) + ': ' + money(year.saved) + ' over ' + plural(year.trips, 'trip', 'trips') + '.' : '';
+    var result = h('p', { class: 'help', role: 'status', text: yearLine });
+    var record = function (e) {
+      var done = busy(e.currentTarget, 'Recording…');
+      send('pageRecordTrip').then(function (state) {
+        confirmTrip = false; render();
+        var line = document.querySelector('#view-till .trip-result');
+        if (line) line.textContent = state.error || state.message;
+      }, function (err) { done(); result.textContent = 'That did not save. ' + err.message; result.className = 'help help--error trip-result'; });
+    };
+    result.classList.add('trip-result');
+    return h('div', { class: 'group' },
+      h('h3', { text: 'Done shopping?' }),
+      h('p', { text: n ? 'Recording the trip adds its savings to your yearly total and takes the ' + plural(n, 'bought item', 'bought items') + ' off the list.'
+        : 'Tick what you bought, then record the trip. Its savings go into your yearly total.' }),
+      confirmTrip
+        ? h('div', { class: 'actions' }, button('Yes, record it', { class: 'btn btn--primary' }, record), button('Not yet', null, function () { confirmTrip = false; render(); }))
+        : h('div', { class: 'actions' }, button('Record this trip', { class: n ? 'btn btn--primary' : 'btn', disabled: !n, 'aria-describedby': 'trip-why' }, function () { confirmTrip = true; render(); })),
+      h('p', { class: 'visually-hidden', id: 'trip-why', text: n ? '' : 'Nothing is ticked as bought yet.' }),
+      result);
+  }
+  function renderTill() {
+    var el = $('view-till');
+    el.replaceChildren();
+    if (!S || S.problem) {
+      if (loading) add(el, [h('h2', { tabindex: '-1', text: 'At the till' }), skeleton()]);
+      else add(el, broken('At the till'));
+      return;
+    }
+    var by = function (status) { return items().filter(function (it) { return it.status === status; }).map(ticketRow); };
+    var show = by('Matched'), early = by('Shop early'), sale = by('Superstore sale'), stock = (S.stock || []).map(stockRow);
+    add(el, [
+      h('h2', { tabindex: '-1', text: 'At the till' }),
+      banners(), well('till'),
+      show.length + early.length + sale.length + stock.length ? null
+        : h('div', { class: 'empty' }, h('p', null, h('strong', { text: 'Nothing to show the cashier yet.' })),
+            h('p', { text: 'Open an item on the list, search the flyers, and save any deal you find. Matches land here.' }),
+            button('Go to the list', null, function () { go('list'); })),
+      section('Show the cashier', show, 'Ad Match is the store’s call: same brand and size, a current ad, up to 4 of each.'),
+      section('Shop early: these ads end before ' + (S.shopDayText || 'your trip'), early),
+      section('On sale at Superstore already', sale, 'No ad to show for these.'),
+      section('Stock up: staples at a good price', stock, '', true),
+      S.notice ? h('p', { class: 'help', text: S.notice }) : null,
+      tripBox(),
+      foot()
+    ]);
+  }
+
+  /* ---------- Drawing ---------- */
+
+  function render() {
+    var active = document.activeElement, focusKey = active && active.getAttribute ? active.getAttribute('data-k') : '';
+    draw();
+    if (!focusKey) return;
+    var again = Array.prototype.filter.call(document.querySelectorAll('[data-k]'), function (x) { return x.getAttribute('data-k') === focusKey; })[0];
+    if (again && again !== document.activeElement) again.focus({ preventScroll: true });
+  }
+  function draw() {
+    document.body.setAttribute('data-view', view);
+    var onTill = view === 'till';
+    $('tab-list').setAttribute('aria-selected', String(!onTill)); $('tab-list').tabIndex = onTill ? -1 : 0;
+    $('tab-till').setAttribute('aria-selected', String(onTill)); $('tab-till').tabIndex = onTill ? 0 : -1;
+    var n = S && !S.problem ? S.summary.matched : 0;
+    $('tab-till').textContent = 'At the till' + (n ? ' (' + n + ')' : '');
+    renderList(); renderTill();
+    // The item screen is drawn when it opens and after a save. A background refresh only updates its verdict, so typing is never wiped.
+    if (view === 'item') {
+      var it = find(open), head = $('item-head');
+      if (!it) { view = 'list'; open = null; draw(); return; }
+      if (!head) renderItem(); else if (!head.contains(document.activeElement)) head.replaceWith(itemHead(it));
+    } else $('view-item').replaceChildren();
+  }
+
+  $('tab-list').addEventListener('click', function () { go('list'); });
+  $('tab-till').addEventListener('click', function () { go('till'); });
+  document.querySelector('.tabs').addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    var next = view === 'till' ? 'list' : 'till';
+    go(next); $('tab-' + next).focus();
+  });
+  window.addEventListener('popstate', function () { back(location.hash.slice(1)); });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && !saving && Date.now() - loadedAt > 30000) refresh();
+  });
+
+  // Start: show the last list this phone saw straight away, then ask the sheet for the current one.
+  try {
+    var kept = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    if (kept && kept.state && kept.state.ok) { S = kept.state; loadedAt = kept.at; }
+  } catch (e) { /* nothing kept */ }
+  var g = window.google;
+  if (g && g.script && g.script.history) g.script.history.setChangeHandler(function (e) { back((e.location && e.location.hash) || ''); });
+  var start = function (hash) { view = hash === 'till' ? 'till' : 'list'; render(); refresh(); };
+  if (g && g.script && g.script.url) g.script.url.getLocation(function (loc) { start(loc.hash || ''); });
+  else start(location.hash.slice(1));
+})();
+</script>
+</body>
+</html>

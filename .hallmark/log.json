@@ -1,0 +1,27 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "ink",
+  "axes": "light/grotesk-sans/chromatic-teal",
+  "hero": "none (app screen)",
+  "nav": "top bar, the name and two tabs",
+  "footer": "none (app screen)",
+  "imagery": "none",
+  "photos": [],
+  "entry": "web/page.html",
+  "sections": [
+   "List",
+   "One item (add a deal)",
+   "At the till"
+  ],
+  "signature": "the till ticket: each match a ruled row with the ad price set large beside one Open the ad action",
+  "waived": [
+   "22",
+   "39b"
+  ],
+  "prompt": "Phone-first grocery price-match page on top of a Google Sheet: list, add a deal, checkout",
+  "date": "2026-12-15",
+  "mode": "build"
+ }
+]

@@ -1958,7 +1958,9 @@ function runNew(reason) { return withLock_(function () { return run_(reason || '
  * of working from rows that are about to move.
  */
 function withLock_(fn) {
-  var lock = LockService.getDocumentLock();
+  // The script lock, not the document lock: the phone page runs as a web app, where there is
+  // no document lock. This script belongs to one sheet, so it covers the same ground.
+  var lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) return 'The sheet is busy with another update. Try again in a minute.';
   try { return fn(); } finally { try { flushStatus_(); } finally { lock.releaseLock(); } }
 }
@@ -2942,3 +2944,321 @@ function checkDataSources() {
   flushStatus_();
   toast_(report.join(' · ') + '. Details on the Status tab.');
 }
+
+// ===== WebApp.js =====
+
+/**
+ * The phone page: the same list, shown as a web page instead of a spreadsheet.
+ *
+ * The sheet stays the one place the data lives. The page reads the List, Staples and
+ * Settings tabs and writes only into the cells a person would type in; Status, Savings and
+ * the reasons still come from the sheet's own columns, so the page and the Checkout tab
+ * can never disagree. Every change goes through the same lock and the same layout check
+ * as the rest of the add-on.
+ *
+ * The page's HTML is web/page.html, added to the bundle as PAGE_HTML by scripts/bundle.js.
+ */
+
+/** Opening the web app's address serves the page. */
+function doGet() {
+  // @ts-ignore PAGE_HTML is added by scripts/bundle.js
+  return HtmlService.createHtmlOutput(PAGE_HTML).setTitle('Price Match')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/* ---------- What the page can ask for (called with google.script.run) ---------- */
+
+function pageLoad() { return pageState_(); }
+
+/** Add one item to the first free row. An item already waiting on the list is not added twice. */
+function pageAddItem(name) {
+  return pageWrite_(function () {
+    var item = cellText(name).replace(/\s+/g, ' ').slice(0, 80);
+    if (!item) return { error: 'Type an item first.' };
+    var key = itemKey(item), open = 0;
+    rows_(TAB.list).forEach(function (r, i) {
+      if (!open && r[L.bought] !== true && itemKey(String(r[L.item]).trim()) === key) open = i + 2;
+    });
+    if (open) return { row: open, message: item + ' is already on the list.' };
+    var row = emptyRows_('list', 1)[0];
+    sheet_(TAB.list).getRange(row, 1, 1, 2).setValues([[item, 1]]);
+    run_('page: new item', true); // fills in the product and Superstore price remembered for this item
+    return { row: row };
+  });
+}
+
+/**
+ * Save what was typed on the item screen: quantity, staple tick, exact product, Superstore
+ * price, and the deal (ad price, store, the ad's last day, link to the ad).
+ * `item` is the name the page was showing, so a row that moved meanwhile is still found.
+ */
+function pageSaveItem(row, item, d) {
+  return pageWrite_(function () {
+    var at = pageFindRow_(row, item);
+    if (!at) return { error: 'That item is no longer on the list. The list below is up to date.' };
+    var clean = pageCleanItem_(d || {});
+    if (clean.error) return { error: clean.error, row: at };
+    pageWriteRow_(at, clean, readSettings_().auto);
+    run_('page: item saved', true);
+    return { row: at };
+  });
+}
+
+/** Tick or untick Bought. No full run: nothing else depends on it until the trip is recorded. */
+function pageSetBought(row, item, bought) {
+  return pageWrite_(function () {
+    var at = pageFindRow_(row, item);
+    if (!at) return { error: 'That item is no longer on the list. The list below is up to date.' };
+    sheet_(TAB.list).getRange(at, L.bought + 1).setValue(bought === true);
+    return { row: at };
+  });
+}
+
+/** Take an item off the list. The page keeps a copy for a few seconds so it can be put back. */
+function pageRemoveItem(row, item) {
+  return pageWrite_(function () {
+    var at = pageFindRow_(row, item);
+    if (!at) return { error: 'That item is no longer on the list. The list below is up to date.' };
+    sheet_(TAB.list).deleteRow(at);
+    addRows_('list', 1);
+    return {};
+  });
+}
+
+/** Undo of a removal: the item and everything typed for it go back on a free row. */
+function pageRestoreItem(d) {
+  return pageWrite_(function () {
+    var item = cellText((d || {}).item).replace(/\s+/g, ' ').slice(0, 80);
+    if (!item) return { error: 'Nothing to put back.' };
+    var clean = pageCleanItem_(d);
+    if (clean.error) return { error: clean.error };
+    var row = emptyRows_('list', 1)[0], sh = sheet_(TAB.list);
+    sh.getRange(row, 1, 1, 2).setValues([[item, clean.qty]]);
+    sh.getRange(row, L.bought + 1).setValue(d.bought === true);
+    pageWriteRow_(row, clean, readSettings_().auto);
+    run_('page: item put back', true);
+    return { row: row };
+  });
+}
+
+/** "We're going on a different day this time." A blank date goes back to the usual shopping days. */
+function pageSetTrip(day) {
+  return pageWrite_(function () {
+    var text = String(day || '').trim(), today = ymd(new Date());
+    if (text && !/^\d{4}-\d{2}-\d{2}$/.test(text)) return { error: 'Pick a date from the calendar.' };
+    if (text && text < today) return { error: 'That day has passed. Pick today or a later day.' };
+    var sh = sheet_(TAB.settings);
+    var keys = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getValues();
+    for (var i = 0; i < keys.length; i++) {
+      if (String(keys[i][0]).trim() !== 'One-off shopping date') continue;
+      sh.getRange(i + 1, 2).setValue(text ? dateFromYmd_(text) : '');
+      run_('page: shopping day', true);
+      return {};
+    }
+    return { error: 'The Settings tab has no "One-off shopping date" line.' };
+  });
+}
+
+/** After shopping: save the trip's savings and clear the bought items (same as the Checkout tab's tick-box). */
+function pageRecordTrip() {
+  return pageWrite_(function () { return { message: recordTripLocked_() }; });
+}
+
+/* ---------- Helpers ---------- */
+
+/** The sheet's reasons that talk about cells and columns, said the page's way. */
+function pageWhy_(why) {
+  if (why === FX_WHY.lookup) return 'Flyers not checked yet. Search them, and save any deal you find for the same brand and size.';
+  if (why === FX_WHY.noDate) return 'Pick the last day of the ad.';
+  if (why === FX_WHY.badDate) return 'The ad\'s last day could not be read. Pick it again.';
+  if (why === FX_WHY.oldDate) return 'That date is long past. Pick the ad\'s last day again.';
+  return why;
+}
+
+/** One change at a time, never into a sheet whose columns have moved; then the fresh list goes back to the page. */
+function pageWrite_(fn) {
+  var out;
+  try {
+    out = withLock_(function () {
+      ensureTabs_();
+      var layout = layoutProblem_();
+      return layout ? { error: layout } : fn();
+    });
+  } catch (e) {
+    out = { error: 'That did not save: ' + e.message };
+  }
+  if (typeof out === 'string') out = { error: out }; // the sheet was busy
+  var state = pageState_();
+  state.error = (out && out.error) || '';
+  state.message = (out && out.message) || '';
+  state.row = (out && out.row) || 0;
+  return state;
+}
+
+/** The row holding this item: where the page last saw it, else wherever it has moved to. 0 if it is gone. */
+function pageFindRow_(row, item) {
+  var want = String(item || '').trim(), n = Number(row) || 0;
+  if (!want) return 0;
+  var rows = rows_(TAB.list);
+  var is = function (r) { return r && String(r[L.item]).trim() === want; };
+  if (is(rows[n - 2])) return n;
+  var open = 0, any = 0;
+  rows.forEach(function (r, i) {
+    if (!is(r)) return;
+    if (!any) any = i + 2;
+    if (!open && r[L.bought] !== true) open = i + 2;
+  });
+  return open || any;
+}
+
+/** What the page sent -> values fit for the sheet, or { error } saying what to fix. */
+function pageCleanItem_(d) {
+  var price = function (v, what) {
+    var t = String(v === undefined || v === null ? '' : v).replace(/[$\s]/g, '').replace(',', '.');
+    if (!t) return '';
+    var n = Number(t);
+    if (!/^\d+(\.\d+)?$/.test(t) || !(n > 0) || n >= 10000) throw new Error('Type the ' + what + ' as a number, like 4.49.');
+    return round2(n);
+  };
+  try {
+    var out = { ss: price(d.ss, 'Superstore price'), best: price(d.best, 'ad price') };
+    var qty = Math.round(Number(d.qty));
+    out.qty = qty >= 1 && qty <= 99 ? qty : 1;
+    out.staple = d.staple === true;
+    out.product = cellText(d.product).replace(/\s+/g, ' ').slice(0, 120);
+    out.store = cellText(d.store).replace(/\s+/g, ' ').slice(0, 60);
+    var valid = String(d.valid || '').trim();
+    if (valid && !/^\d{4}-\d{2}-\d{2}$/.test(valid)) throw new Error('Pick the ad\'s last day from the calendar.');
+    out.valid = valid ? dateFromYmd_(valid) : '';
+    out.link = String(d.link || '').trim().slice(0, 500);
+    if (out.link && !/^https?:\/\/\S+$/i.test(out.link)) throw new Error('The ad link should start with https:// and have no spaces.');
+    return out;
+  } catch (e) {
+    return { error: e.message };
+  }
+}
+
+/**
+ * Write the typed cells of one List row, changed cells only, and keep the remembered
+ * product and Superstore price in step (the sheet's own edit trigger does not fire for
+ * changes a script makes). In Automatic mode the deal cells belong to the add-on, so only
+ * the quantity, staple tick, product and Superstore price are written.
+ */
+function pageWriteRow_(row, v, auto) {
+  var sh = sheet_(TAB.list);
+  var now = sh.getRange(row, 1, 1, L.flyer + 1).getValues()[0];
+  var same = function (a, b) {
+    if (isDate_(a) || isDate_(b)) return isDate_(a) && isDate_(b) && ymd(a) === ymd(b);
+    return String(a) === String(b);
+  };
+  var set = function (col, value) {
+    if (same(now[col], value)) return false;
+    sh.getRange(row, col + 1).setValue(value);
+    return true;
+  };
+  set(L.qty, v.qty);
+  set(L.staple, v.staple);
+  var product = set(L.product, v.product), ss = set(L.superstore, v.ss);
+  if (!auto) { set(L.best, v.best); set(L.store, v.store); set(L.valid, v.valid); set(L.flyer, v.link); }
+  if (product) listEdited_(sh.getRange(row, L.product + 1));
+  if (ss) listEdited_(sh.getRange(row, L.superstore + 1));
+}
+
+/**
+ * Everything the page shows, as plain text and numbers (dates as 'YYYY-MM-DD').
+ * Reads only. Status, savings and reasons are the sheet's own answers; where a formula has
+ * not answered (blank or an error) in Links only mode, the script's twin of the formula fills in.
+ */
+function pageState_() {
+  var today = ymd(new Date());
+  var state = { ok: true, today: today, problem: '', warning: '', notice: '', error: '', message: '', row: 0,
+    items: [], stock: [], stores: [], summary: { matched: 0, savings: 0, todo: 0, ended: 0, bought: 0 }, year: null };
+  var ss = ss_();
+  if (!ss.getSheetByName(TAB.list) || !ss.getSheetByName(TAB.settings)) {
+    state.problem = 'This sheet has no List or Settings tab yet. Open the sheet on a computer and run Price Match > Set up add-on and timers.';
+    return state;
+  }
+  state.problem = layoutProblem_();
+  if (state.problem) return state;
+  SpreadsheetApp.flush();
+
+  var settings = readSettings_();
+  var ctx = { today: today, shopDay: nextShoppingDay(today, settings.shoppingDays, settings.oneOffDay), competitors: settings.competitors };
+  state.shopDay = ctx.shopDay;
+  state.shopDayText = prettyDay(ctx.shopDay);
+  state.oneOff = settings.oneOffDay && settings.oneOffDay >= today ? settings.oneOffDay : '';
+  state.auto = settings.auto;
+  state.stores = settings.competitors.filter(function (c) { return String(c.name).trim(); }).map(function (c) {
+    return { name: String(c.name).trim(), kind: storeVerdict(c.name, settings.competitors) };
+  });
+
+  var text = function (v) { return isDate_(v) ? prettyDay(ymd(v)) : String(v === null || v === undefined ? '' : v).trim(); };
+  var num = function (v) { return typeof v === 'number' && isFinite(v) ? round2(v) : ''; };
+  var link = function (v) { var t = text(v); return /^https?:\/\/\S+$/i.test(t) ? t : ''; };
+  var unanswered = function (v) { var t = text(v); return !t || t.charAt(0) === '#'; };
+  var S = state.summary;
+
+  rows_(TAB.list).forEach(function (r, i) {
+    var item = text(r[L.item]);
+    if (!item) return;
+    var bought = r[L.bought] === true, product = text(r[L.product]);
+    var valid = parseTypedDate(r[L.valid], today);
+    var status = text(r[L.status]), savings = num(r[L.savings]), flag = text(r[L.flag]), why = text(r[L.why]);
+    if (!settings.auto && unanswered(r[L.status])) {
+      var res = listRowResult({ item: item, qty: r[L.qty], bought: bought, ss: r[L.superstore], best: r[L.best], store: r[L.store],
+        valid: r[L.valid], link: r[L.flyer] }, ctx);
+      status = res.status; savings = num(res.savings); flag = res.flag; why = res.why;
+    }
+    var query = product ? product.split(' · ').join(' ') : item;
+    state.items.push({
+      row: i + 2, item: item, qty: typeof r[L.qty] === 'number' && r[L.qty] > 0 ? r[L.qty] : 1, staple: r[L.staple] === true,
+      bought: bought, product: product, status: status, ss: num(r[L.superstore]), best: num(r[L.best]), store: text(r[L.store]),
+      valid: valid, validText: valid ? prettyDay(valid) : text(r[L.valid]), link: link(r[L.flyer]), savings: savings,
+      flag: flag, why: pageWhy_(why), hist: text(r[L.hist]),
+      flyersUrl: flippWebSearchUrl(query, settings.postal), superstoreUrl: superstoreWebSearchUrl(query)
+    });
+    if (bought) { S.bought++; return; }
+    if (status === 'Matched' || status === 'Shop early') { S.matched++; if (typeof savings === 'number') S.savings = round2(S.savings + savings); }
+    if (status === 'Look up' || status === 'Needs date' || status === 'Pick product') S.todo++;
+    if (status === 'Ad ended') S.ended++;
+  });
+
+  // Staples at a good price ("Stock up" on the Checkout tab).
+  if (ss.getSheetByName(TAB.staples)) {
+    rows_(TAB.staples).forEach(function (r) {
+      var item = text(r[ST.item]);
+      if (!item) return;
+      var alert = text(r[ST.alert]);
+      if (unanswered(r[ST.alert])) {
+        alert = stapleRowResult({ item: item, target: r[ST.target], best: r[ST.best], store: r[ST.store], valid: r[ST.valid],
+          link: r[ST.link], low: r[ST.low] }, ctx).alert;
+      }
+      if (!/^GOOD/.test(alert)) return;
+      var valid = parseTypedDate(r[ST.valid], today);
+      state.stock.push({ name: text(r[ST.product]) || item, price: num(r[ST.best]), store: text(r[ST.store]),
+        validText: valid ? prettyDay(valid) : '', link: link(r[ST.link]), alert: alert.replace(/^GOOD PRICE:\s*/, '') });
+    });
+  }
+
+  // The Checkout tab's health line: a warning there is a warning here.
+  var checkout = ss.getSheetByName(TAB.checkout);
+  var health = checkout ? String(checkout.getRange('A3').getDisplayValue()) : '';
+  if (/^\s*⚠/.test(health)) state.warning = health.replace(/^\s*⚠\s*/, '');
+  else if (/not confirmed/.test(health)) state.notice = health;
+
+  // Savings recorded so far this year.
+  var trips = ss.getSheetByName(TAB.trips);
+  if (trips) {
+    var yearNow = Number(today.slice(0, 4)), saved = 0, count = 0;
+    rows_(TAB.trips).forEach(function (r) {
+      if (Number(r[4]) !== yearNow || typeof r[3] !== 'number') return;
+      saved += r[3]; count++;
+    });
+    state.year = { saved: round2(saved), trips: count };
+  }
+  return state;
+}
+
+// ===== web/page.html =====
+
+var PAGE_HTML = "<!DOCTYPE html>\n<html lang=\"en-CA\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Price Match: the grocery list and what to show at the till</title>\n<meta name=\"description\" content=\"Your grocery list, the flyer deals Superstore will match, and what to show the cashier.\">\n<base target=\"_top\">\n<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n<link href=\"https://fonts.googleapis.com/css2?family=Epilogue:wght@400;600;700&display=swap\" rel=\"stylesheet\">\n<style>\n/* Hallmark · shape: app screen · genre: editorial · theme: Ink (deal 3/3, seed phone-first-grocery-price-match-tool-4ebf·ca0487c9·2026-12-15·r0)\n * nav: a top bar, the name and two tabs · signature: the till ticket, each match a ruled row with the ad price set large beside one Open the ad action · states: loading, empty, error, full · ink: paper\n * axes: light/grotesk-sans/chromatic-teal · posture: restrained · contrast: pass · v2.0.0 */\n/* Hallmark · pre-emit critique: P4 H4 E4 S4 R5 V3 · weakest: V, the first screen built for this sheet so there is no earlier run to differ from; cut the icons, the savings chart and the second colour */\n/* Hallmark · waive 22 · ink and greys at zero chroma · a till list is printed in plain black, like the receipt it sits beside */\n/* Hallmark · waive 39b · button.row__main is a whole list row, 64px tall, not a control in a toolbar · on a phone the row is the tap target for opening an item, sized like any list row under a thumb */\n/* Hallmark · dismissed F25 · the till screen sits behind the At the till tab on a phone and beside the list on a wide screen; nothing is cut */\n:root {\n  color-scheme: light;\n  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;\n  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;\n  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;\n  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);\n  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;\n  --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);\n  --container: 40rem; --gutter: 24px; --gap-columns: 32px;\n  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;\n  --color-paper: oklch(99.5% 0.003 100); --color-paper-2: oklch(97% 0.004 100); --color-paper-3: oklch(94% 0.006 100);\n  --color-ink: oklch(16% 0 0); --color-ink-2: oklch(28% 0 0); --color-muted: oklch(44% 0 0);\n  --color-rule: oklch(89% 0.004 100); --color-rule-2: oklch(93.5% 0.003 100);\n  --color-accent: oklch(50% 0.095 188); --color-accent-ink: oklch(99.5% 0.003 100); --color-accent-soft: oklch(93% 0.05 190); --color-accent-soft-ink: oklch(27% 0.045 190);\n  --color-focus: oklch(50% 0.095 188);\n  --font-display: \"Epilogue\", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);\n  --radius-card: 12px; --radius-input: 10px; --radius-pill: 999px; --rule-hair: 1px;\n  --tracking-display: -0.04em; --display-weight: 700;\n  --control-h: 40px; --bar-h: 56px;\n}\n@media (pointer: coarse) { :root { --control-h: 48px; } }\n@media (max-width: 40rem) { :root { --gutter: 16px; --gap-columns: 16px; } }\n@media (min-width: 64rem) { :root { --container: 72rem; } }\n\n*, *::before, *::after { box-sizing: border-box; }\nhtml, body { overflow-x: clip; }\nhtml { scrollbar-color: var(--color-muted) var(--color-paper); scroll-padding-top: calc(var(--bar-h) + var(--space-md)); }\nbody { margin: 0; background: var(--color-paper); color: var(--color-ink-2); font-family: var(--font-body); font-size: var(--text-md); line-height: 1.55; -webkit-font-smoothing: antialiased; caret-color: var(--color-accent); }\n::selection { background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }\n:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }\na { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.16em; }\nh1, h2, h3 { margin: 0; color: var(--color-ink); font-family: var(--font-display); font-weight: var(--display-weight); font-synthesis: none; letter-spacing: var(--tracking-display); line-height: 1.05; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }\nh1 { font-size: var(--text-lg); } h2 { font-size: var(--text-xl); } h3 { font-size: var(--text-lg); line-height: 1.2; }\np { margin: 0; text-wrap: pretty; }\nul { margin: 0; padding: 0; list-style: none; }\n[hidden] { display: none !important; }\nbutton, input, select, textarea { font: inherit; color: inherit; }\n.container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }\n.num { font-variant-numeric: tabular-nums; }\n.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }\n\n/* The bar */\n.bar { position: sticky; top: 0; z-index: var(--z-sticky-nav); background: var(--color-paper); border-bottom: var(--rule-hair) solid var(--color-ink); }\n.bar__in { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); min-height: var(--bar-h); }\n.tabs { display: flex; gap: var(--space-2xs); }\n.tab { min-height: var(--control-h); padding: 0 var(--space-sm); border: 0; border-radius: var(--radius-input); background: transparent; color: var(--color-ink-2); font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out); }\n.tab[aria-selected=\"true\"] { background: var(--color-paper-3); color: var(--color-ink); box-shadow: inset 0 -2px 0 var(--color-ink); }\n.tab:active { background: var(--color-rule); }\n@media (hover: hover) { .tab:hover { background: var(--color-paper-2); } .tab[aria-selected=\"true\"]:hover { background: var(--color-paper-3); } }\n\n/* Screens: one at a time on a phone, list and till side by side on a wide screen */\n.screens { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2xl); padding-block: var(--space-xl); }\n.view { display: none; }\nbody[data-view=\"list\"] #view-list, body[data-view=\"item\"] #view-item, body[data-view=\"till\"] #view-till { display: grid; }\n.view { gap: var(--space-lg); align-content: start; }\n.view > h2 { margin-bottom: calc(var(--space-sm) * -1); }\n.view > h2:focus { outline: none; }\n@media (min-width: 64rem) {\n  .tabs { display: none; }\n  .screens { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n  body[data-view=\"list\"] #view-till, body[data-view=\"item\"] #view-till, body[data-view=\"till\"] #view-list { display: grid; }\n  #view-list .well, #view-list .foot { display: none; }\n}\n\n/* Buttons */\n.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: var(--control-h); padding: 0 var(--space-md); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-input); background: var(--color-paper-2); color: var(--color-ink); font-weight: 600; line-height: 1.2; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out); }\n.btn:active { transform: translateY(1px); background: var(--color-rule); }\n.btn:disabled, .btn[aria-disabled=\"true\"] { opacity: 0.55; cursor: not-allowed; transform: none; }\n.btn[aria-busy=\"true\"] { cursor: progress; }\n.btn--primary { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }\n.btn--primary:active { background: var(--color-muted); border-color: var(--color-muted); color: var(--color-paper); }\n.btn--plain { border-color: transparent; background: transparent; padding-inline: var(--space-xs); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.16em; }\n@media (hover: hover) {\n  .btn:hover { background: var(--color-paper-3); }\n  .btn--primary:hover { background: var(--color-ink-2); border-color: var(--color-ink-2); color: var(--color-paper); }\n  .btn--plain:hover { background: var(--color-paper-2); text-decoration-color: var(--color-accent); }\n  .btn:disabled:hover { background: var(--color-paper-2); }\n}\n\n/* Tags carry state and nothing else */\n.tag { display: inline-flex; flex-shrink: 0; align-items: center; padding: var(--space-2xs) var(--space-sm); border-radius: var(--radius-pill); background: var(--color-paper-3); color: var(--color-ink); font-size: var(--text-xs); font-weight: 600; line-height: 1.4; white-space: nowrap; }\n.tag--in { background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }\n.tag--out { background: transparent; box-shadow: inset 0 0 0 var(--rule-hair) var(--color-muted); color: var(--color-ink-2); }\n.tag--on { background: var(--color-ink); color: var(--color-paper); }\n\n/* The well at the top of a screen: the trip, and what it saves */\n.well { display: grid; gap: var(--space-xs); padding: var(--space-md); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }\n.well__top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }\n.well__label { font-size: var(--text-sm); color: var(--color-ink-2); }\n.figure { color: var(--color-ink); font-family: var(--font-display); font-weight: 700; font-size: var(--text-xl); letter-spacing: var(--tracking-display); line-height: 1.05; font-variant-numeric: tabular-nums; }\n.figure--big { font-size: var(--text-3xl); font-variant-numeric: tabular-nums; }\n.figure--in { color: var(--color-accent); }\n.trip-form { display: grid; gap: var(--space-xs); padding-top: var(--space-xs); border-top: var(--rule-hair) solid var(--color-rule); }\n.trip-form__row { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: end; }\n.trip-form__row .field { flex: 1 1 10rem; }\n\n/* Fields */\n.field { display: grid; gap: var(--space-2xs); min-width: 0; align-content: start; }\n.field > label, .legend-like { font-size: var(--text-sm); color: var(--color-ink); }\n.input { width: 100%; min-width: 0; min-height: var(--control-h); padding: 0 var(--space-sm); border: var(--rule-hair) solid var(--color-muted); border-radius: var(--radius-input); background: var(--color-paper); color: var(--color-ink); font-size: var(--text-md); outline: 2px solid transparent; outline-offset: -3px; transition: background-color var(--dur-micro) var(--ease-out); }\n.input::placeholder { color: var(--color-muted); opacity: 1; }\n.input:focus-visible { outline-color: var(--color-focus); border-color: var(--color-ink-2); }\n.input[aria-invalid=\"true\"] { border-color: var(--color-error); }\n.input:disabled { opacity: 0.55; cursor: not-allowed; }\n@media (hover: hover) { .input:hover:not(:disabled) { background: var(--color-paper-2); } }\n.help { min-height: 1lh; font-size: var(--text-sm); color: var(--color-muted); }\n.help--error { color: var(--color-error); }\n.help--loose:empty { min-height: 0; }\n.check { display: flex; align-items: center; gap: var(--space-sm); min-height: 44px; cursor: pointer; }\n.check input, .tick input { width: 22px; height: 22px; margin: 0; accent-color: var(--color-ink); flex-shrink: 0; cursor: pointer; }\n\n/* Add an item */\n.add { display: grid; gap: var(--space-2xs); }\n.add__row { display: flex; gap: var(--space-xs); }\n.add__row .input { flex: 1; }\n\n/* A line that reports what just happened, with a way back */\n.note { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: var(--space-xs) var(--space-sm); background: var(--color-paper-2); border-radius: var(--radius-input); color: var(--color-ink); }\n.note--error { background: transparent; box-shadow: inset 0 0 0 var(--rule-hair) var(--color-error); }\n.band { padding: var(--space-sm) var(--space-md); background: var(--color-ink); color: var(--color-paper); border-radius: var(--radius-card); }\n.band strong { font-weight: 700; }\n\n/* The ruled list */\n.ruled { border-top: var(--rule-hair) solid var(--color-ink); }\n.ruled > li { border-bottom: var(--rule-hair) solid var(--color-rule); }\n.row { display: flex; align-items: center; gap: var(--space-xs); }\n.tick { display: grid; place-items: center; flex-shrink: 0; width: 44px; min-height: 44px; margin-left: calc(var(--space-sm) * -1); cursor: pointer; }\n.row__main { display: flex; flex: 1; align-items: center; gap: var(--space-sm); min-width: 0; min-height: 64px; padding: var(--space-sm) 0; border: 0; border-radius: var(--radius-input); background: transparent; text-align: left; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out); }\n.row__main:focus-visible { outline-offset: -2px; }\n.row__main:active { background: var(--color-paper-3); }\n@media (hover: hover) { .row__main:hover { background: var(--color-paper-2); } }\n.row__text { display: grid; flex: 1; gap: var(--space-3xs); min-width: 0; }\n.row__name { color: var(--color-ink); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }\n.row__line { font-size: var(--text-sm); line-height: 1.4; color: var(--color-ink-2); overflow-wrap: anywhere; }\n.row--bought .row__name { font-weight: 400; color: var(--color-muted); text-decoration: line-through; }\n.row--wait { opacity: 0.55; }\n.group { display: grid; gap: var(--space-sm); }\n.group__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); }\n\n/* The till ticket */\n.ticket > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--space-xs); align-items: start; padding: var(--space-sm) 0 var(--space-md); }\n.ticket__name { padding-top: var(--space-xs); color: var(--color-ink); font-size: var(--text-lg); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }\n.ticket__price { padding-top: var(--space-2xs); font-size: var(--text-2xl); }\n.ticket__body { grid-column: 2 / -1; display: grid; gap: var(--space-sm); justify-items: start; }\n.ticket__meta { line-height: 1.45; }\n.ticket--plain > li { grid-template-columns: minmax(0, 1fr) auto; }\n.ticket--plain .ticket__body { grid-column: 1 / -1; }\n.ticket--bought .ticket__name, .ticket--bought .ticket__price { color: var(--color-muted); text-decoration: line-through; font-weight: 400; }\n\n/* The item screen */\n.item-head { display: grid; gap: var(--space-sm); }\n.item-head__title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }\n.steps { display: grid; gap: var(--space-lg); }\n.step { display: grid; gap: var(--space-sm); min-width: 0; margin: 0; padding: var(--space-lg) 0 0; border: 0; border-top: var(--rule-hair) solid var(--color-ink); }\n.step > legend { float: left; width: 100%; padding: 0; margin-bottom: var(--space-sm); color: var(--color-ink); font-family: var(--font-display); font-size: var(--text-lg); font-weight: 700; letter-spacing: var(--tracking-display); line-height: 1.2; }\n.step > legend + * { clear: both; }\n.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm); }\n.actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }\n.actions--end { justify-content: flex-end; padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }\n.back { margin-left: calc(var(--space-xs) * -1); }\n#view-item { gap: var(--space-md); }\n\n/* Loading, and the line at the foot */\n.skel { display: grid; gap: var(--space-md); padding: var(--space-md) 0; }\n.skel > span { display: block; height: 1.1em; border-radius: var(--space-2xs); background: var(--color-paper-3); }\n.skel > span:nth-child(2n) { width: 62%; background: var(--color-paper-2); }\n.foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); font-size: var(--text-sm); color: var(--color-muted); }\n.empty { display: grid; gap: var(--space-sm); justify-items: start; padding: var(--space-lg) 0; }\n.empty strong { color: var(--color-ink); font-weight: 600; }\n</style>\n</head>\n<body data-view=\"list\">\n<header class=\"bar\">\n  <div class=\"bar__in container\">\n    <h1>Price Match</h1>\n    <div class=\"tabs\" role=\"tablist\" aria-label=\"Screens\">\n      <button class=\"tab\" type=\"button\" role=\"tab\" id=\"tab-list\" aria-controls=\"view-list\" aria-selected=\"true\">List</button>\n      <button class=\"tab\" type=\"button\" role=\"tab\" id=\"tab-till\" aria-controls=\"view-till\" aria-selected=\"false\" tabindex=\"-1\">At the till</button>\n    </div>\n  </div>\n</header>\n\n<main class=\"screens container\">\n  <noscript><p class=\"band\">This page needs JavaScript switched on. The same list is in the Google Sheet.</p></noscript>\n  <section class=\"view\" id=\"view-list\" role=\"tabpanel\" aria-labelledby=\"tab-list\"></section>\n  <section class=\"view\" id=\"view-item\" aria-label=\"One item\"></section>\n  <section class=\"view\" id=\"view-till\" role=\"tabpanel\" aria-labelledby=\"tab-till\"></section>\n</main>\n\n<script>\n(function () {\n  'use strict';\n\n  /* ---------- Talking to the sheet ---------- */\n\n  var CACHE_KEY = 'price-match-state-v1';\n  var S = null;            // the last answer from the sheet\n  var loadedAt = 0;        // when that answer arrived\n  var stale = '';          // set when a refresh failed and an older list is showing\n  var loading = true;\n  var view = 'list';\n  var open = null;         // the item on the item screen: { row, item }\n  var adding = [];         // names typed but not yet saved\n  var ticks = {};          // Bought ticks not yet saved, by key\n  var note = null;         // { text, error, undo } shown under the add box\n  var tripOpen = '', confirmTrip = false, saving = 0; // tripOpen: which screen's change-day form is open\n  var queue = Promise.resolve();\n\n  function call(name, args) {\n    return new Promise(function (resolve, reject) {\n      var g = window.google;\n      if (!g || !g.script || !g.script.run) { reject(new Error('This page only works when opened from its Google link.')); return; }\n      var run = g.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(e instanceof Error ? e : new Error(String((e && e.message) || e))); });\n      run[name].apply(run, args || []);\n    });\n  }\n\n  /** Changes go one at a time, in the order they were made. */\n  function send(name, args) {\n    saving++;\n    var p = queue.then(function () { return call(name, args); });\n    queue = p.then(function (state) { saving--; take(state); }, function () { saving--; });\n    return p;\n  }\n\n  function take(state) {\n    if (!state || !state.ok) return;\n    S = state; loadedAt = Date.now(); stale = ''; loading = false;\n    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: loadedAt, state: state })); } catch (e) { /* private mode */ }\n  }\n\n  /** Asks for the current list, after any change still on its way, so an older answer never lands on top of a newer one. */\n  function refresh() {\n    var p = queue.then(function () { return call('pageLoad'); });\n    queue = p.then(take, function () {});\n    return p.then(function () { render(); }, function (e) {\n      loading = false;\n      stale = e.message || 'No answer from the sheet.';\n      render();\n    });\n  }\n\n  /* ---------- Small helpers ---------- */\n\n  function h(tag, props) {\n    var el = document.createElement(tag), k, i;\n    for (k in props || {}) {\n      var v = props[k];\n      if (v === false || v === null || v === undefined) continue;\n      if (k === 'class') el.className = v;\n      else if (k === 'text') el.textContent = v;\n      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);\n      else if (v === true) el.setAttribute(k, '');\n      else el.setAttribute(k, v);\n    }\n    for (i = 2; i < arguments.length; i++) add(el, arguments[i]);\n    return el;\n  }\n  function add(el, kid) {\n    if (kid === null || kid === undefined || kid === false) return;\n    if (Array.isArray(kid)) { kid.forEach(function (x) { add(el, x); }); return; }\n    el.append(kid);\n  }\n  function $(id) { return document.getElementById(id); }\n  function money(n) { return typeof n === 'number' ? '$' + n.toFixed(2) : ''; }\n  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }\n  function sentence(s) { s = String(s || '').trim(); if (!s) return ''; s = s.charAt(0).toUpperCase() + s.slice(1); return /[.!?]$/.test(s) ? s : s + '.'; }\n  function keyOf(it) { return it.row + '|' + it.item; }\n  function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }\n  function isBought(it) { var k = keyOf(it); return k in ticks ? ticks[k] : it.bought; }\n  function items() { return (S && S.items) || []; }\n  function find(ref) {\n    if (!ref) return null;\n    var all = items(), i;\n    for (i = 0; i < all.length; i++) if (all[i].row === ref.row && all[i].item === ref.item) return all[i];\n    for (i = 0; i < all.length; i++) if (all[i].item === ref.item) return all[i];\n    return null;\n  }\n  function tag(status) {\n    var kind = { 'Matched': 'tag--in', 'Shop early': 'tag--on', 'Source down': 'tag--on', 'Superstore sale': '' }[status];\n    return h('span', { class: 'tag ' + (kind === undefined ? 'tag--out' : kind), text: status || 'Checking' });\n  }\n  function dealText(it) {\n    if (it.best === '' || !it.store) return '';\n    var where = it.status === 'Superstore sale' ? 'Superstore, its own sale,' : it.store;\n    return money(it.best) + ' at ' + where + (it.validText ? ' until ' + it.validText : '');\n  }\n  /** One line under an item's name: the deal when there is one, else what to do next. */\n  function lineFor(it) {\n    var deal = dealText(it);\n    if (it.status === 'Matched' || it.status === 'Shop early') return deal + (typeof it.savings === 'number' ? '. Save ' + money(it.savings) : '');\n    if (it.status === 'Superstore sale') return deal || it.why;\n    if (it.status === 'Look up') return it.product || 'Flyers not checked yet';\n    return it.why || deal || it.product;\n  }\n  /** The full verdict on the item screen: the deal, then the sheet's own reasons. */\n  function verdict(it) {\n    var ok = it.status === 'Matched' || it.status === 'Shop early', parts = [];\n    if (ok) {\n      parts.push(sentence(dealText(it)));\n      if (typeof it.savings === 'number') parts.push('You save ' + money(it.savings) + (it.qty > 1 ? ' on ' + it.qty + '.' : '.'));\n      String(it.flag || '').split(';').forEach(function (f) { if (f.trim()) parts.push(sentence(f)); });\n    } else if (it.why) parts.push(sentence(it.why));\n    if (it.hist) parts.push(sentence(it.hist));\n    return parts.join(' ');\n  }\n  function button(label, props, onclick) {\n    return h('button', Object.assign({ type: 'button', class: 'btn', text: label, onclick: onclick }, props || {}));\n  }\n  function busy(btn, label) {\n    var was = btn.textContent;\n    btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = label;\n    return function () { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = was; };\n  }\n\n  /* ---------- Moving between screens ---------- */\n\n  function go(next, ref, quiet) {\n    view = next; open = next === 'item' ? ref : null;\n    tripOpen = ''; confirmTrip = false;\n    if (!quiet) remember();\n    render();\n    window.scrollTo(0, 0);\n    var title = $('view-' + next).querySelector('h2');\n    if (title) title.focus({ preventScroll: true });\n  }\n  /** The screen goes in the address, so the phone's Back button returns to the list instead of leaving. */\n  function remember() {\n    var hash = view === 'till' ? 'till' : view === 'item' ? 'item' : '';\n    try {\n      var g = window.google;\n      if (g && g.script && g.script.history) g.script.history.push({ view: view }, {}, hash);\n      else history.pushState({ view: view }, '', hash ? '#' + hash : location.pathname + location.search);\n    } catch (e) { /* the address stays as it was */ }\n  }\n  function back(hash) { go(hash === 'till' ? 'till' : 'list', null, true); }\n\n  /* ---------- The well: the next trip and what it saves ---------- */\n\n  function tripLine() {\n    return S.shopDayText ? 'Next trip ' + S.shopDayText + (S.oneOff ? ' (this time only)' : '') : 'Next trip';\n  }\n  function summaryLine() {\n    var s = S.summary, out = [];\n    if (s.todo) out.push(plural(s.todo, 'item', 'items') + ' not looked up yet.');\n    if (s.ended) out.push(plural(s.ended, 'ad has', 'ads have') + ' ended: check this week’s flyers.');\n    return out.join(' ');\n  }\n  function tripForm(where) {\n    var input = h('input', { class: 'input', type: 'date', id: 'trip-day-' + where, name: 'trip-day', min: S.today, value: S.oneOff || S.shopDay || '', 'aria-describedby': 'trip-help-' + where });\n    var help = h('p', { class: 'help', id: 'trip-help-' + where, text: 'Ads are checked against this day.' });\n    var set = function (day, btn) {\n      var done = busy(btn, 'Saving…');\n      send('pageSetTrip', [day]).then(function (state) {\n        if (state.error) { done(); help.textContent = state.error; help.className = 'help help--error'; return; }\n        tripOpen = ''; render();\n      }, function (e) { done(); help.textContent = 'That did not save. ' + e.message; help.className = 'help help--error'; });\n    };\n    return h('form', { class: 'trip-form', novalidate: true, onsubmit: function (e) { e.preventDefault(); set(input.value, e.submitter || e.target.querySelector('button')); } },\n      h('div', { class: 'trip-form__row' },\n        h('div', { class: 'field' }, h('label', { for: 'trip-day-' + where, text: 'Shopping day this time' }), input),\n        h('button', { class: 'btn', type: 'submit', text: 'Use this day' }),\n        S.oneOff ? button('Back to usual days', { class: 'btn btn--plain' }, function (e) { set('', e.currentTarget); }) : null),\n      help);\n  }\n  function well(where) {\n    var s = S.summary, big = where === 'till', isOpen = tripOpen === where;\n    var figure = s.matched\n      ? [h('p', { class: 'figure num' + (big ? ' figure--big' : '') + ' figure--in', text: money(s.savings) }),\n         h('p', { class: 'well__label', text: 'to save on ' + plural(s.matched, 'item', 'items') + ' with Ad Match' })]\n      : [h('p', { class: 'figure' + (big ? ' figure--big' : ''), text: 'No price matches yet' })];\n    var rest = summaryLine();\n    return h('div', { class: 'well' },\n      h('div', { class: 'well__top' },\n        h('p', { class: 'well__label', text: tripLine() }),\n        button(isOpen ? 'Close' : 'Change day', { class: 'btn btn--plain', 'aria-expanded': String(isOpen), 'data-k': 'trip-' + where }, function () { tripOpen = isOpen ? '' : where; render(); if (tripOpen) $('trip-day-' + where).focus(); })),\n      figure,\n      rest ? h('p', { class: 'well__label', text: rest }) : null,\n      isOpen ? tripForm(where) : null);\n  }\n\n  function banners() {\n    var out = [];\n    if (S && S.warning) out.push(h('p', { class: 'band', role: 'alert' }, h('strong', { text: 'Don’t trust this list yet. ' }), S.warning.replace(/^Don.t trust this list:\\s*/i, '').replace(/^./, function (c) { return c.toUpperCase(); })));\n    if (stale && S) out.push(h('p', { class: 'note note--error', role: 'status', text: 'Could not update: ' + stale + ' This is the list from ' + clock(loadedAt) + '.' }));\n    return out;\n  }\n  function foot() {\n    var text = saving ? 'Saving…' : loading ? 'Updating…' : loadedAt ? 'Updated ' + clock(loadedAt) : '';\n    return h('div', { class: 'foot' }, h('p', { role: 'status', text: text }),\n      button('Refresh', { class: 'btn btn--plain' }, function (e) { var done = busy(e.currentTarget, 'Refreshing…'); refresh().then(done, done); }));\n  }\n  function skeleton() {\n    return h('div', { class: 'skel', 'aria-busy': 'true', 'aria-label': 'Loading the list' }, h('span'), h('span'), h('span'), h('span'), h('span'), h('span'));\n  }\n  function broken(title) {\n    var text = S && S.problem ? S.problem : stale;\n    return [h('h2', { tabindex: '-1', text: title }),\n      h('div', { class: 'empty', role: 'alert' },\n        h('p', null, h('strong', { text: S && S.problem ? 'The sheet needs fixing before this page can use it.' : 'Could not reach the sheet.' })),\n        h('p', { text: text }),\n        button('Try again', null, function (e) { var done = busy(e.currentTarget, 'Trying…'); refresh().then(done, done); }))];\n  }\n\n  /* ---------- Screen: the list ---------- */\n\n  function tickBox(it, where) {\n    var box = h('input', { type: 'checkbox', 'aria-label': 'Bought: ' + it.item, checked: isBought(it), 'data-k': where + '-tick-' + keyOf(it) });\n    box.addEventListener('change', function () {\n      var k = keyOf(it), want = box.checked;\n      ticks[k] = want; render();\n      send('pageSetBought', [it.row, it.item, want]).then(function (state) {\n        if (ticks[k] === want) delete ticks[k];\n        if (state.error) note = { text: state.error, error: true };\n        render();\n      }, function (e) {\n        delete ticks[k];\n        note = { text: 'That tick did not save. ' + e.message, error: true };\n        render();\n      });\n    });\n    return h('label', { class: 'tick' }, box);\n  }\n  function listRow(it) {\n    var bought = isBought(it);\n    return h('li', { class: 'row' + (bought ? ' row--bought' : '') },\n      tickBox(it, 'list'),\n      h('button', { class: 'row__main', type: 'button', 'data-k': 'row-' + keyOf(it), onclick: function () { go('item', { row: it.row, item: it.item }); } },\n        h('span', { class: 'row__text' },\n          h('span', { class: 'row__name', text: it.item + (it.qty > 1 ? ' (' + it.qty + ')' : '') }),\n          bought ? null : h('span', { class: 'row__line', text: lineFor(it) })),\n        tag(bought ? 'Bought' : it.status)));\n  }\n  function addForm() {\n    var input = h('input', { class: 'input', id: 'add-item', name: 'item', type: 'text', autocomplete: 'off', autocapitalize: 'none', enterkeyhint: 'done', maxlength: '80', placeholder: 'corn flour' });\n    return h('form', { class: 'add', novalidate: true, onsubmit: function (e) {\n      e.preventDefault();\n      var name = input.value.replace(/\\s+/g, ' ').trim();\n      if (!name) { note = { text: 'Type an item first.', error: true }; render(); $('add-item').focus(); return; }\n      input.value = ''; adding.push(name); note = null; render(); $('add-item').focus();\n      var done = function () { adding.splice(adding.indexOf(name), 1); };\n      send('pageAddItem', [name]).then(function (state) {\n        done();\n        if (state.error) note = { text: state.error, error: true };\n        else if (state.message) note = { text: state.message };\n        render();\n      }, function (e) { done(); note = { text: name + ' was not added. ' + e.message, error: true }; render(); });\n    } },\n      h('label', { for: 'add-item', text: 'Add an item' }),\n      h('div', { class: 'add__row' }, input, h('button', { class: 'btn btn--primary', type: 'submit', text: 'Add' })));\n  }\n  function noteLine() {\n    if (!note) return null;\n    return h('div', { class: 'note' + (note.error ? ' note--error' : ''), role: note.error ? 'alert' : 'status' },\n      h('p', { text: note.text }),\n      note.undo ? button('Undo', { class: 'btn btn--plain' }, note.undo) : null);\n  }\n  function renderList() {\n    var el = $('view-list'), keep = document.activeElement && document.activeElement.id === 'add-item' ? $('add-item').value : null;\n    el.replaceChildren();\n    if (!S || S.problem) {\n      if (loading) add(el, [h('h2', { tabindex: '-1', text: 'Your list' }), skeleton()]);\n      else add(el, broken('Your list'));\n      return;\n    }\n    var all = items(), todo = all.filter(function (it) { return !isBought(it); }), got = all.filter(isBought);\n    var rows = todo.map(listRow).concat(adding.map(function (name) {\n      return h('li', { class: 'row row--wait' }, h('span', { class: 'tick' }), h('span', { class: 'row__main' },\n        h('span', { class: 'row__text' }, h('span', { class: 'row__name', text: name })), h('span', { class: 'tag tag--out', text: 'Adding' })));\n    }));\n    add(el, [\n      h('h2', { tabindex: '-1', text: 'Your list' }),\n      banners(), well('list'), addForm(), noteLine(),\n      rows.length ? h('ul', { class: 'ruled' }, rows)\n        : h('div', { class: 'empty' }, h('p', null, h('strong', { text: got.length ? 'Everything on the list is bought.' : 'Your list is empty.' })),\n            h('p', { text: 'Add the next thing you need in the box above. Anyone with this page can add to the same list.' })),\n      got.length ? h('div', { class: 'group' },\n        h('div', { class: 'group__head' }, h('h3', { text: 'Bought' }),\n          button('Finish the trip', { class: 'btn btn--plain' }, function () { go('till'); })),\n        h('ul', { class: 'ruled' }, got.map(listRow))) : null,\n      foot()\n    ]);\n    if (keep !== null) { $('add-item').value = keep; $('add-item').focus(); }\n  }\n\n  /* ---------- Screen: one item (add a deal) ---------- */\n\n  var PRICE = /^\\$?\\s*\\d+([.,]\\d{1,2})?$/;\n\n  function field(id, label, input, helpText, loose) {\n    var base = loose ? 'help help--loose' : 'help';\n    var help = h('p', { class: base, id: id + '-help', text: helpText || '' });\n    input.id = id; input.name = id; input.classList.add('input');\n    input.setAttribute('aria-describedby', help.id);\n    return { wrap: h('div', { class: 'field' }, h('label', { for: id, text: label }), input, help), input: input, help: help, text: helpText || '',\n      fail: function (msg) { help.textContent = msg; help.className = base + ' help--error'; input.setAttribute('aria-invalid', 'true'); },\n      clear: function () { help.textContent = this.text; help.className = base; input.removeAttribute('aria-invalid'); } };\n  }\n  function storePicker(it) {\n    var sel = h('select', { autocomplete: 'off' }, h('option', { value: '', text: 'Choose a store' }));\n    var yes = h('optgroup', { label: 'Stores Superstore matches' }), no = h('optgroup', { label: 'Not matched by Superstore' }), seen = {};\n    (S.stores || []).forEach(function (s) {\n      seen[s.name] = true;\n      var o = h('option', { value: s.name, text: s.name });\n      if (s.kind === 'ss') sel.append(o); else (s.kind === 'no' ? no : yes).append(o);\n    });\n    if (yes.children.length) sel.append(yes);\n    if (no.children.length) sel.append(no);\n    if (it.store && !seen[it.store]) sel.append(h('option', { value: it.store, text: it.store }));\n    sel.value = it.store || '';\n    return sel;\n  }\n  function itemHead(it) {\n    var text = verdict(it);\n    return h('div', { class: 'item-head', id: 'item-head' },\n      h('div', { class: 'item-head__title' }, h('h2', { tabindex: '-1', text: it.item }), tag(isBought(it) ? 'Bought' : it.status)),\n      text ? h('p', { role: 'status', text: text }) : null);\n  }\n  function renderItem() {\n    var el = $('view-item'), it = find(open);\n    el.replaceChildren();\n    if (!it) { go('list', null, true); return; }\n    open = { row: it.row, item: it.item };\n    var auto = !!S.auto;\n    var f = {\n      product: field('f-product', 'Exact product (brand and size)', h('input', { type: 'text', autocomplete: 'off', maxlength: '120', value: it.product }), 'As on the shelf label, like Maseca corn flour 1 kg.'),\n      ss: field('f-ss', 'Superstore price ($)', h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: it.ss === '' ? '' : it.ss.toFixed(2) })),\n      qty: field('f-qty', 'How many', h('input', { type: 'number', inputmode: 'numeric', min: '1', max: '99', step: '1', value: String(it.qty) }), '', true),\n      best: field('f-best', 'Ad price ($)', h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: it.best === '' ? '' : it.best.toFixed(2), disabled: auto })),\n      store: field('f-store', 'Store', storePicker(it), '', true),\n      valid: field('f-valid', 'Last day of the ad', h('input', { type: 'date', value: it.valid || '', disabled: auto }), it.valid || !it.validText ? '' : 'The sheet has “' + it.validText + '”, which is not a date. Pick the day again.', true),\n      link: field('f-link', 'Link to the ad', h('input', { type: 'url', inputmode: 'url', autocomplete: 'off', autocapitalize: 'none', maxlength: '500', placeholder: 'https://flipp.com/…', value: it.link, disabled: auto }), 'Paste the ad’s address, so you can show the cashier.')\n    };\n    if (auto) f.store.input.disabled = true;\n    var staple = h('input', { type: 'checkbox', id: 'f-staple', name: 'staple', checked: it.staple });\n    var problem = h('p', { class: 'note note--error', role: 'alert', hidden: true });\n    var saveBtn = h('button', { class: 'btn btn--primary', type: 'submit', text: 'Save' });\n\n    var check = function (x) {\n      var v = x.input.value.trim();\n      if (v && !PRICE.test(v)) { x.fail('Type the price as a number, like 4.49.'); return false; }\n      x.clear(); return true;\n    };\n    [f.ss, f.best].forEach(function (x) {\n      var touched = false;\n      x.input.addEventListener('blur', function () { touched = true; check(x); });\n      x.input.addEventListener('input', function () { if (touched) check(x); });\n    });\n    var values = function () {\n      return { qty: Number(f.qty.input.value) || 1, staple: staple.checked, product: f.product.input.value, ss: f.ss.input.value,\n        best: f.best.input.value, store: f.store.input.value, valid: f.valid.input.value, link: f.link.input.value.trim() };\n    };\n    var fail = function (msg) {\n      var where = /Superstore price/.test(msg) ? f.ss : /ad price/.test(msg) ? f.best : /last day/.test(msg) ? f.valid : /ad link/.test(msg) ? f.link : null;\n      if (where) { where.fail(msg); where.input.focus(); return; }\n      problem.textContent = msg; problem.hidden = false;\n    };\n    var save = function (d, btn, label) {\n      problem.hidden = true;\n      var done = busy(btn, label);\n      send('pageSaveItem', [it.row, it.item, d]).then(function (state) {\n        if (state.error) { done(); fail(state.error); return; }\n        $('view-item').replaceChildren(); // draw the item again from what the sheet now says\n        render();\n        window.scrollTo(0, 0);\n        $('view-item').querySelector('h2').focus({ preventScroll: true });\n      }, function (e) { done(); fail('That did not save. ' + e.message); });\n    };\n\n    var form = h('form', { class: 'steps', novalidate: true, onsubmit: function (e) {\n      e.preventDefault();\n      var okSs = check(f.ss), okBest = check(f.best);\n      if (!okSs) { f.ss.input.focus(); return; }\n      if (!okBest) { f.best.input.focus(); return; }\n      var link = f.link.input.value.trim();\n      if (link && !/^https?:\\/\\/\\S+$/i.test(link)) { f.link.fail('The ad link should start with https:// and have no spaces.'); f.link.input.focus(); return; }\n      f.link.clear();\n      save(values(), saveBtn, 'Saving…');\n    } },\n      h('fieldset', { class: 'step' },\n        h('legend', { text: '1. Your product at Superstore' }),\n        h('div', { class: 'actions' }, h('a', { class: 'btn', href: it.superstoreUrl, target: '_blank', rel: 'noopener', text: 'Search Superstore' })),\n        f.product.wrap,\n        h('div', { class: 'pair' }, f.ss.wrap, f.qty.wrap)),\n      h('fieldset', { class: 'step' },\n        h('legend', { text: '2. A cheaper ad for the same thing' }),\n        auto ? h('p', { class: 'help', text: 'Automatic flyer lookup is on, so the sheet fills in the deal itself.' }) : null,\n        h('div', { class: 'actions' }, h('a', { class: 'btn', href: it.flyersUrl, target: '_blank', rel: 'noopener', text: 'Search this week’s flyers' })),\n        h('p', { text: 'It only counts for the same brand and size at a plain price: not a member, multi-buy, clearance or online-only price.' }),\n        h('div', { class: 'pair' }, f.best.wrap, f.store.wrap),\n        f.valid.wrap, f.link.wrap),\n      h('label', { class: 'check', for: 'f-staple' }, staple, h('span', { text: 'A staple: watch its price every week' })),\n      problem,\n      h('div', { class: 'actions' }, saveBtn,\n        it.best !== '' || it.store || it.valid || it.link ? button('Clear the deal', { disabled: auto }, function (e) {\n          var d = values(); d.best = ''; d.store = ''; d.valid = ''; d.link = '';\n          save(d, e.currentTarget, 'Clearing…');\n        }) : null),\n      h('div', { class: 'actions actions--end' },\n        button('Remove from the list', { class: 'btn btn--plain' }, function (e) { removeItem(it, e.currentTarget); })));\n\n    add(el, [h('div', { class: 'actions' }, button('Back to the list', { class: 'btn btn--plain back' }, function () { go('list'); })), banners(), itemHead(it), form]);\n  }\n  function removeItem(it, btn) {\n    var done = busy(btn, 'Removing…');\n    var copy = { item: it.item, qty: it.qty, staple: it.staple, bought: it.bought, product: it.product, ss: it.ss, best: it.best, store: it.store, valid: it.valid, link: it.link };\n    send('pageRemoveItem', [it.row, it.item]).then(function (state) {\n      if (state.error) { done(); note = { text: state.error, error: true }; go('list'); return; }\n      var mine = note = { text: it.item + ' is off the list.', undo: function () {\n        note = { text: 'Putting ' + it.item + ' back…' }; render();\n        send('pageRestoreItem', [copy]).then(function (st) { note = st.error ? { text: st.error, error: true } : null; render(); },\n          function (e) { note = { text: 'Could not put it back. ' + e.message, error: true }; render(); });\n      } };\n      setTimeout(function () { if (note === mine) { note = null; render(); } }, 10000);\n      go('list');\n    }, function (e) { done(); note = { text: 'That did not save. ' + e.message, error: true }; go('list'); });\n  }\n\n  /* ---------- Screen: at the till ---------- */\n\n  function ticketRow(it) {\n    var bought = isBought(it), meta = [];\n    var sale = it.status === 'Superstore sale';\n    meta.push(sentence((sale ? 'Superstore’s own sale' : it.store || 'Store not set') + (it.validText ? ', until ' + it.validText : '')));\n    if (it.qty > 1) meta.push('Buying ' + it.qty + '.');\n    if (it.ss !== '' && !sale) meta.push('Superstore price ' + money(it.ss) + (it.qty > 1 ? ' each.' : '.'));\n    if (typeof it.savings === 'number') meta.push('You save ' + money(it.savings) + '.');\n    return h('li', { class: bought ? 'ticket--bought' : '' },\n      tickBox(it, 'till'),\n      h('p', { class: 'ticket__name', text: it.product || it.item }),\n      h('p', { class: 'ticket__price figure num', text: money(it.best) }),\n      h('div', { class: 'ticket__body' },\n        h('p', { class: 'ticket__meta', text: meta.join(' ') }),\n        it.status === 'Superstore sale' ? null\n          : it.link ? h('a', { class: 'btn', href: it.link, target: '_blank', rel: 'noopener', text: 'Open the ad' })\n          : button('Add the ad link', null, function () { go('item', { row: it.row, item: it.item }); })));\n  }\n  function section(title, list, hint, plain) {\n    if (!list.length) return null;\n    return h('div', { class: 'group' }, h('h3', { text: title }), hint ? h('p', { text: hint }) : null, h('ul', { class: 'ruled ticket' + (plain ? ' ticket--plain' : '') }, list));\n  }\n  function stockRow(s) {\n    return h('li', null,\n      h('p', { class: 'ticket__name', text: s.name }),\n      h('p', { class: 'ticket__price figure num', text: money(s.price) }),\n      h('div', { class: 'ticket__body' },\n        h('p', { class: 'ticket__meta', text: sentence(s.store + (s.validText ? ', until ' + s.validText : '')) }),\n        s.link ? h('a', { class: 'btn', href: s.link, target: '_blank', rel: 'noopener', text: 'Open the ad' }) : null));\n  }\n  function tripBox() {\n    var n = items().filter(isBought).length, year = S.year;\n    var yearLine = year && year.trips ? 'Saved so far in ' + S.today.slice(0, 4) + ': ' + money(year.saved) + ' over ' + plural(year.trips, 'trip', 'trips') + '.' : '';\n    var result = h('p', { class: 'help', role: 'status', text: yearLine });\n    var record = function (e) {\n      var done = busy(e.currentTarget, 'Recording…');\n      send('pageRecordTrip').then(function (state) {\n        confirmTrip = false; render();\n        var line = document.querySelector('#view-till .trip-result');\n        if (line) line.textContent = state.error || state.message;\n      }, function (err) { done(); result.textContent = 'That did not save. ' + err.message; result.className = 'help help--error trip-result'; });\n    };\n    result.classList.add('trip-result');\n    return h('div', { class: 'group' },\n      h('h3', { text: 'Done shopping?' }),\n      h('p', { text: n ? 'Recording the trip adds its savings to your yearly total and takes the ' + plural(n, 'bought item', 'bought items') + ' off the list.'\n        : 'Tick what you bought, then record the trip. Its savings go into your yearly total.' }),\n      confirmTrip\n        ? h('div', { class: 'actions' }, button('Yes, record it', { class: 'btn btn--primary' }, record), button('Not yet', null, function () { confirmTrip = false; render(); }))\n        : h('div', { class: 'actions' }, button('Record this trip', { class: n ? 'btn btn--primary' : 'btn', disabled: !n, 'aria-describedby': 'trip-why' }, function () { confirmTrip = true; render(); })),\n      h('p', { class: 'visually-hidden', id: 'trip-why', text: n ? '' : 'Nothing is ticked as bought yet.' }),\n      result);\n  }\n  function renderTill() {\n    var el = $('view-till');\n    el.replaceChildren();\n    if (!S || S.problem) {\n      if (loading) add(el, [h('h2', { tabindex: '-1', text: 'At the till' }), skeleton()]);\n      else add(el, broken('At the till'));\n      return;\n    }\n    var by = function (status) { return items().filter(function (it) { return it.status === status; }).map(ticketRow); };\n    var show = by('Matched'), early = by('Shop early'), sale = by('Superstore sale'), stock = (S.stock || []).map(stockRow);\n    add(el, [\n      h('h2', { tabindex: '-1', text: 'At the till' }),\n      banners(), well('till'),\n      show.length + early.length + sale.length + stock.length ? null\n        : h('div', { class: 'empty' }, h('p', null, h('strong', { text: 'Nothing to show the cashier yet.' })),\n            h('p', { text: 'Open an item on the list, search the flyers, and save any deal you find. Matches land here.' }),\n            button('Go to the list', null, function () { go('list'); })),\n      section('Show the cashier', show, 'Ad Match is the store’s call: same brand and size, a current ad, up to 4 of each.'),\n      section('Shop early: these ads end before ' + (S.shopDayText || 'your trip'), early),\n      section('On sale at Superstore already', sale, 'No ad to show for these.'),\n      section('Stock up: staples at a good price', stock, '', true),\n      S.notice ? h('p', { class: 'help', text: S.notice }) : null,\n      tripBox(),\n      foot()\n    ]);\n  }\n\n  /* ---------- Drawing ---------- */\n\n  function render() {\n    var active = document.activeElement, focusKey = active && active.getAttribute ? active.getAttribute('data-k') : '';\n    draw();\n    if (!focusKey) return;\n    var again = Array.prototype.filter.call(document.querySelectorAll('[data-k]'), function (x) { return x.getAttribute('data-k') === focusKey; })[0];\n    if (again && again !== document.activeElement) again.focus({ preventScroll: true });\n  }\n  function draw() {\n    document.body.setAttribute('data-view', view);\n    var onTill = view === 'till';\n    $('tab-list').setAttribute('aria-selected', String(!onTill)); $('tab-list').tabIndex = onTill ? -1 : 0;\n    $('tab-till').setAttribute('aria-selected', String(onTill)); $('tab-till').tabIndex = onTill ? 0 : -1;\n    var n = S && !S.problem ? S.summary.matched : 0;\n    $('tab-till').textContent = 'At the till' + (n ? ' (' + n + ')' : '');\n    renderList(); renderTill();\n    // The item screen is drawn when it opens and after a save. A background refresh only updates its verdict, so typing is never wiped.\n    if (view === 'item') {\n      var it = find(open), head = $('item-head');\n      if (!it) { view = 'list'; open = null; draw(); return; }\n      if (!head) renderItem(); else if (!head.contains(document.activeElement)) head.replaceWith(itemHead(it));\n    } else $('view-item').replaceChildren();\n  }\n\n  $('tab-list').addEventListener('click', function () { go('list'); });\n  $('tab-till').addEventListener('click', function () { go('till'); });\n  document.querySelector('.tabs').addEventListener('keydown', function (e) {\n    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;\n    var next = view === 'till' ? 'list' : 'till';\n    go(next); $('tab-' + next).focus();\n  });\n  window.addEventListener('popstate', function () { back(location.hash.slice(1)); });\n  document.addEventListener('visibilitychange', function () {\n    if (!document.hidden && !saving && Date.now() - loadedAt > 30000) refresh();\n  });\n\n  // Start: show the last list this phone saw straight away, then ask the sheet for the current one.\n  try {\n    var kept = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');\n    if (kept && kept.state && kept.state.ok) { S = kept.state; loadedAt = kept.at; }\n  } catch (e) { /* nothing kept */ }\n  var g = window.google;\n  if (g && g.script && g.script.history) g.script.history.setChangeHandler(function (e) { back((e.location && e.location.hash) || ''); });\n  var start = function (hash) { view = hash === 'till' ? 'till' : 'list'; render(); refresh(); };\n  if (g && g.script && g.script.url) g.script.url.getLocation(function (loc) { start(loc.hash || ''); });\n  else start(location.hash.slice(1));\n})();\n</script>\n</body>\n</html>\n";
