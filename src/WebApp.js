@@ -32,7 +32,7 @@ function pageAddItem(name) {
     });
     if (open) return { row: open, message: item + ' is already on the list.' };
     var row = emptyRows_('list', 1)[0];
-    sheet_(TAB.list).getRange(row, 1, 1, 2).setValues([[item, 1]]);
+    pageNewRow_(row, item, 1, false);
     run_('page: new item', true); // fills in the product and Superstore price remembered for this item
     return { row: row };
   });
@@ -43,13 +43,18 @@ function pageAddItem(name) {
  * price, and the deal (ad price, store, the ad's last day, link to the ad).
  * `item` is the name the page was showing, so a row that moved meanwhile is still found.
  */
-function pageSaveItem(row, item, d) {
+var PAGE_GONE = 'That item is no longer on the list.';
+
+function pageSaveItem(row, item, d, shown) {
   return pageWrite_(function () {
     var at = pageFindRow_(row, item);
-    if (!at) return { error: 'That item is no longer on the list. The list below is up to date.' };
+    if (!at) return { error: PAGE_GONE };
     var clean = pageCleanItem_(d || {});
     if (clean.error) return { error: clean.error, row: at };
-    pageWriteRow_(at, clean, readSettings_().auto);
+    // `shown` is what the form held when it opened. Only what the person changed is written,
+    // so a save from a form opened a while ago cannot wipe what someone else saved meanwhile.
+    var was = shown ? pageCleanItem_(shown) : null;
+    pageWriteRow_(at, clean, readSettings_().auto, was && !was.error ? was : null);
     run_('page: item saved', true);
     return { row: at };
   });
@@ -59,7 +64,7 @@ function pageSaveItem(row, item, d) {
 function pageSetBought(row, item, bought) {
   return pageWrite_(function () {
     var at = pageFindRow_(row, item);
-    if (!at) return { error: 'That item is no longer on the list. The list below is up to date.' };
+    if (!at) return { error: PAGE_GONE };
     sheet_(TAB.list).getRange(at, L.bought + 1).setValue(bought === true);
     return { row: at };
   });
@@ -69,7 +74,7 @@ function pageSetBought(row, item, bought) {
 function pageRemoveItem(row, item) {
   return pageWrite_(function () {
     var at = pageFindRow_(row, item);
-    if (!at) return { error: 'That item is no longer on the list. The list below is up to date.' };
+    if (!at) return { error: PAGE_GONE };
     sheet_(TAB.list).deleteRow(at);
     addRows_('list', 1);
     return {};
@@ -83,10 +88,9 @@ function pageRestoreItem(d) {
     if (!item) return { error: 'Nothing to put back.' };
     var clean = pageCleanItem_(d);
     if (clean.error) return { error: clean.error };
-    var row = emptyRows_('list', 1)[0], sh = sheet_(TAB.list);
-    sh.getRange(row, 1, 1, 2).setValues([[item, clean.qty]]);
-    sh.getRange(row, L.bought + 1).setValue(d.bought === true);
-    pageWriteRow_(row, clean, readSettings_().auto);
+    var row = emptyRows_('list', 1)[0];
+    pageNewRow_(row, item, clean.qty, d.bought === true);
+    pageWriteRow_(row, clean, readSettings_().auto, null);
     run_('page: item put back', true);
     return { row: row };
   });
@@ -102,7 +106,8 @@ function pageSetTrip(day) {
     var keys = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getValues();
     for (var i = 0; i < keys.length; i++) {
       if (String(keys[i][0]).trim() !== 'One-off shopping date') continue;
-      sh.getRange(i + 1, 2).setValue(text ? dateFromYmd_(text) : '');
+      // The start of the day, not noon: the sheet compares this day with each ad's last day as whole days.
+      sh.getRange(i + 1, 2).setValue(text ? dayStart_(text) : '');
       run_('page: shopping day', true);
       return {};
     }
@@ -190,27 +195,38 @@ function pageCleanItem_(d) {
 }
 
 /**
+ * Start a row for a new item. The name is stored as plain text, so "7-11" or "1/2" stays a
+ * name instead of turning into a date, and a tick left behind on a blank row is cleared.
+ */
+function pageNewRow_(row, item, qty, bought) {
+  var sh = sheet_(TAB.list);
+  sh.getRange(row, L.item + 1).setNumberFormat('@').setValue(item);
+  sh.getRange(row, L.qty + 1, 1, 3).setValues([[qty, false, bought]]);
+}
+
+/**
  * Write the typed cells of one List row, changed cells only, and keep the remembered
  * product and Superstore price in step (the sheet's own edit trigger does not fire for
  * changes a script makes). In Automatic mode the deal cells belong to the add-on, so only
  * the quantity, staple tick, product and Superstore price are written.
  */
-function pageWriteRow_(row, v, auto) {
+function pageWriteRow_(row, v, auto, was) {
   var sh = sheet_(TAB.list);
   var now = sh.getRange(row, 1, 1, L.flyer + 1).getValues()[0];
   var same = function (a, b) {
     if (isDate_(a) || isDate_(b)) return isDate_(a) && isDate_(b) && ymd(a) === ymd(b);
     return String(a) === String(b);
   };
-  var set = function (col, value) {
+  var set = function (col, value, key) {
+    if (was && same(was[key], value)) return false; // the person did not touch this one
     if (same(now[col], value)) return false;
     sh.getRange(row, col + 1).setValue(value);
     return true;
   };
-  set(L.qty, v.qty);
-  set(L.staple, v.staple);
-  var product = set(L.product, v.product), ss = set(L.superstore, v.ss);
-  if (!auto) { set(L.best, v.best); set(L.store, v.store); set(L.valid, v.valid); set(L.flyer, v.link); }
+  set(L.qty, v.qty, 'qty');
+  set(L.staple, v.staple, 'staple');
+  var product = set(L.product, v.product, 'product'), ss = set(L.superstore, v.ss, 'ss');
+  if (!auto) { set(L.best, v.best, 'best'); set(L.store, v.store, 'store'); set(L.valid, v.valid, 'valid'); set(L.flyer, v.link, 'link'); }
   if (product) listEdited_(sh.getRange(row, L.product + 1));
   if (ss) listEdited_(sh.getRange(row, L.superstore + 1));
 }
@@ -255,21 +271,28 @@ function pageState_() {
     var bought = r[L.bought] === true, product = text(r[L.product]);
     var valid = parseTypedDate(r[L.valid], today);
     var status = text(r[L.status]), savings = num(r[L.savings]), flag = text(r[L.flag]), why = text(r[L.why]);
-    if (!settings.auto && unanswered(r[L.status])) {
-      var res = listRowResult({ item: item, qty: r[L.qty], bought: bought, ss: r[L.superstore], best: r[L.best], store: r[L.store],
+    var twin = function (asBought) {
+      return listRowResult({ item: item, qty: r[L.qty], bought: asBought, ss: r[L.superstore], best: r[L.best], store: r[L.store],
         valid: r[L.valid], link: r[L.flyer] }, ctx);
+    };
+    if (!settings.auto && unanswered(r[L.status])) {
+      var res = twin(bought);
       status = res.status; savings = num(res.savings); flag = res.flag; why = res.why;
     }
+    // A ticked item reads "Bought" in the sheet, but at the till its ad still has to be shown:
+    // `deal` is where the deal stands with the tick set aside.
+    var deal = status;
+    if (bought) { var open = twin(false); deal = open.status; savings = num(open.savings); flag = open.flag; }
     var query = product ? product.split(' · ').join(' ') : item;
     state.items.push({
       row: i + 2, item: item, qty: typeof r[L.qty] === 'number' && r[L.qty] > 0 ? r[L.qty] : 1, staple: r[L.staple] === true,
-      bought: bought, product: product, status: status, ss: num(r[L.superstore]), best: num(r[L.best]), store: text(r[L.store]),
+      bought: bought, product: product, status: status, deal: deal, ss: num(r[L.superstore]), best: num(r[L.best]), store: text(r[L.store]),
       valid: valid, validText: valid ? prettyDay(valid) : text(r[L.valid]), link: link(r[L.flyer]), savings: savings,
       flag: flag, why: pageWhy_(why), hist: text(r[L.hist]),
       flyersUrl: flippWebSearchUrl(query, settings.postal), superstoreUrl: superstoreWebSearchUrl(query)
     });
+    if (deal === 'Matched' || deal === 'Shop early') { S.matched++; if (typeof savings === 'number') S.savings = round2(S.savings + savings); }
     if (bought) { S.bought++; return; }
-    if (status === 'Matched' || status === 'Shop early') { S.matched++; if (typeof savings === 'number') S.savings = round2(S.savings + savings); }
     if (status === 'Look up' || status === 'Needs date' || status === 'Pick product') S.todo++;
     if (status === 'Ad ended') S.ended++;
   });

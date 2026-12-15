@@ -29,13 +29,14 @@ var previewServer = (function () {
       stores: competitors.map(function (c) { return { name: c.name, kind: storeVerdict(c.name, competitors) }; }),
       summary: { matched: 0, savings: 0, todo: 0, ended: 0, bought: 0 }, year: null };
     rows.forEach(function (r, i) {
-      var res = listRowResult({ item: r.item, qty: r.qty, bought: r.bought, ss: r.ss, best: r.best, store: r.store, valid: r.valid, link: r.link }, ctx);
+      var row = function (b) { return listRowResult({ item: r.item, qty: r.qty, bought: b, ss: r.ss, best: r.best, store: r.store, valid: r.valid, link: r.link }, ctx); };
+      var res = row(r.bought), deal = row(false);
       var valid = r.valid ? ymd(r.valid) : '', q = r.product ? r.product.split(' · ').join(' ') : r.item;
-      s.items.push({ row: i + 2, item: r.item, qty: r.qty, staple: r.staple, bought: r.bought, product: r.product, status: res.status, ss: r.ss, best: r.best,
-        store: r.store, valid: valid, validText: valid ? prettyDay(valid) : '', link: r.link, savings: res.savings, flag: res.flag, why: pageWhy_(res.why), hist: '',
+      s.items.push({ row: i + 2, item: r.item, qty: r.qty, staple: r.staple, bought: r.bought, product: r.product, status: res.status, deal: deal.status, ss: r.ss, best: r.best,
+        store: r.store, valid: valid, validText: valid ? prettyDay(valid) : '', link: r.link, savings: deal.savings, flag: deal.flag, why: pageWhy_(res.why), hist: '',
         flyersUrl: flippWebSearchUrl(q, 'V5M 2E9'), superstoreUrl: superstoreWebSearchUrl(q) });
+      if (deal.status === 'Matched' || deal.status === 'Shop early') { s.summary.matched++; if (typeof deal.savings === 'number') s.summary.savings = round2(s.summary.savings + deal.savings); }
       if (r.bought) { s.summary.bought++; return; }
-      if (res.status === 'Matched' || res.status === 'Shop early') { s.summary.matched++; if (typeof res.savings === 'number') s.summary.savings = round2(s.summary.savings + res.savings); }
       if (res.status === 'Look up' || res.status === 'Needs date') s.summary.todo++;
       if (res.status === 'Ad ended') s.summary.ended++;
     });
@@ -48,7 +49,7 @@ var previewServer = (function () {
     if (rows[row - 2] && rows[row - 2].item === item) return rows[row - 2];
     return rows.filter(function (r) { return r.item === item; })[0] || null;
   }
-  var gone = { error: 'That item is no longer on the list. The list below is up to date.' };
+  var gone = { error: 'That item is no longer on the list.' };
   function put(r, d) {
     var c = pageCleanItem_(d);
     if (c.error) return c.error;
@@ -64,7 +65,7 @@ var previewServer = (function () {
       rows.push({ item: item, qty: 1, staple: false, bought: false, product: '', ss: '', best: '', store: '', valid: '', link: '' });
       return state();
     },
-    pageSaveItem: function (row, item, d) { var r = at(row, item); if (!r) return state(gone); return state({ error: put(r, d) }); },
+    pageSaveItem: function (row, item, d) { var r = at(row, item); if (!r) return state(gone); return state({ error: put(r, d) }); }, // one person, so every field is written
     pageSetBought: function (row, item, bought) { var r = at(row, item); if (!r) return state(gone); r.bought = bought === true; return state(); },
     pageRemoveItem: function (row, item) { var r = at(row, item); if (!r) return state(gone); rows.splice(rows.indexOf(r), 1); return state(); },
     pageRestoreItem: function (d) {

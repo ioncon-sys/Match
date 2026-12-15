@@ -75,6 +75,8 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
 .view { gap: var(--space-lg); align-content: start; }
 .view > h2 { margin-bottom: calc(var(--space-sm) * -1); }
 .view > h2:focus { outline: none; }
+.slot { display: grid; gap: var(--space-lg); min-width: 0; }
+.slot:empty { display: none; }
 @media (min-width: 64rem) {
   .tabs { display: none; }
   .screens { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -126,6 +128,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
 .help { min-height: 1lh; font-size: var(--text-sm); color: var(--color-muted); }
 .help--error { color: var(--color-error); }
 .help--loose:empty { min-height: 0; }
+.trip-result:focus { outline: none; }
 .check { display: flex; align-items: center; gap: var(--space-sm); min-height: 44px; cursor: pointer; }
 .check input, .tick input { width: 22px; height: 22px; margin: 0; accent-color: var(--color-ink); flex-shrink: 0; cursor: pointer; }
 
@@ -223,14 +226,19 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
   var adding = [];         // names typed but not yet saved
   var ticks = {};          // Bought ticks not yet saved, by key
   var note = null;         // { text, error, undo } shown under the add box
-  var tripOpen = '', confirmTrip = false, saving = 0; // tripOpen: which screen's change-day form is open
+  var tripOpen = '', tripDraft = '', confirmTrip = false, saving = 0; // tripOpen: which screen's change-day form is open
+  var depth = 0;           // 1 while an entry for the item or till screen sits above the list's in the phone's history
+  var listParts = null;    // the list screen's fixed parts, built once so the Add box is never rebuilt while someone types
   var queue = Promise.resolve();
 
   function call(name, args) {
     return new Promise(function (resolve, reject) {
       var g = window.google;
       if (!g || !g.script || !g.script.run) { reject(new Error('This page only works when opened from its Google link.')); return; }
-      var run = g.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(e instanceof Error ? e : new Error(String((e && e.message) || e))); });
+      var timer = setTimeout(function () { reject(new Error('The sheet did not answer. Check your signal and try again.')); }, 60000);
+      var run = g.script.run
+        .withSuccessHandler(function (r) { clearTimeout(timer); resolve(r); })
+        .withFailureHandler(function (e) { clearTimeout(timer); reject(e instanceof Error ? e : new Error(String((e && e.message) || e))); });
       run[name].apply(run, args || []);
     });
   }
@@ -287,6 +295,13 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
   function sentence(s) { s = String(s || '').trim(); if (!s) return ''; s = s.charAt(0).toUpperCase() + s.slice(1); return /[.!?]$/.test(s) ? s : s + '.'; }
   function keyOf(it) { return it.row + '|' + it.item; }
   function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  /** A time today, or the day and the time when it was another day. */
+  function when(ms) {
+    var d = new Date(ms);
+    return d.toDateString() === new Date().toDateString() ? clock(ms) : d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + clock(ms);
+  }
+  /** Where the deal stands, whether or not the item is already ticked as bought. */
+  function dealOf(it) { return it.deal || it.status; }
   function isBought(it) { var k = keyOf(it); return k in ticks ? ticks[k] : it.bought; }
   function items() { return (S && S.items) || []; }
   function find(ref) {
@@ -302,7 +317,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
   }
   function dealText(it) {
     if (it.best === '' || !it.store) return '';
-    var where = it.status === 'Superstore sale' ? 'Superstore, its own sale,' : it.store;
+    var where = dealOf(it) === 'Superstore sale' ? 'Superstore, its own sale,' : it.store;
     return money(it.best) + ' at ' + where + (it.validText ? ' until ' + it.validText : '');
   }
   /** One line under an item's name: the deal when there is one, else what to do next. */
@@ -324,36 +339,49 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
     if (it.hist) parts.push(sentence(it.hist));
     return parts.join(' ');
   }
+  function isBusy(btn) { return !!btn && btn.getAttribute('aria-busy') === 'true'; }
   function button(label, props, onclick) {
-    return h('button', Object.assign({ type: 'button', class: 'btn', text: label, onclick: onclick }, props || {}));
+    return h('button', Object.assign({ type: 'button', class: 'btn', text: label, onclick: function (e) { if (!isBusy(e.currentTarget)) onclick(e); } }, props || {}));
   }
+  /** A button at work keeps the keyboard's focus (it is not disabled), but ignores a second tap. */
   function busy(btn, label) {
     var was = btn.textContent;
-    btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = label;
-    return function () { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = was; };
+    btn.setAttribute('aria-busy', 'true'); btn.setAttribute('aria-disabled', 'true'); btn.textContent = label;
+    return function () { btn.removeAttribute('aria-busy'); btn.removeAttribute('aria-disabled'); btn.textContent = was; };
+  }
+  function focusKey(key) {
+    var el = Array.prototype.filter.call(document.querySelectorAll('[data-k]'), function (x) { return x.getAttribute('data-k') === key && x.offsetParent !== null; })[0];
+    if (el) el.focus({ preventScroll: true });
   }
 
   /* ---------- Moving between screens ---------- */
 
   function go(next, ref, quiet) {
     view = next; open = next === 'item' ? ref : null;
-    tripOpen = ''; confirmTrip = false;
+    tripOpen = ''; tripDraft = ''; confirmTrip = false;
+    if (next === 'item') $('view-item').replaceChildren(); // never leave another item's form under a new heading
     if (!quiet) remember();
     render();
     window.scrollTo(0, 0);
     var title = $('view-' + next).querySelector('h2');
     if (title) title.focus({ preventScroll: true });
   }
-  /** The screen goes in the address, so the phone's Back button returns to the list instead of leaving. */
+  /**
+   * The screen goes in the address, so the phone's Back button returns to the list instead of
+   * leaving. Only one entry is ever added above the list's: later moves rewrite it, so the
+   * history cannot pile up.
+   */
   function remember() {
-    var hash = view === 'till' ? 'till' : view === 'item' ? 'item' : '';
+    if (view === 'list' && !depth) return;
+    var hash = view === 'list' ? '' : view;
     try {
       var g = window.google;
-      if (g && g.script && g.script.history) g.script.history.push({ view: view }, {}, hash);
-      else history.pushState({ view: view }, '', hash ? '#' + hash : location.pathname + location.search);
+      if (g && g.script && g.script.history) g.script.history[depth ? 'replace' : 'push']({ view: view }, {}, hash);
+      else history[depth ? 'replaceState' : 'pushState']({ view: view }, '', hash ? '#' + hash : location.pathname + location.search);
+      depth = 1;
     } catch (e) { /* the address stays as it was */ }
   }
-  function back(hash) { go(hash === 'till' ? 'till' : 'list', null, true); }
+  function back(hash) { depth = hash ? 1 : 0; go(hash === 'till' ? 'till' : 'list', null, true); }
 
   /* ---------- The well: the next trip and what it saves ---------- */
 
@@ -367,16 +395,21 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
     return out.join(' ');
   }
   function tripForm(where) {
-    var input = h('input', { class: 'input', type: 'date', id: 'trip-day-' + where, name: 'trip-day', min: S.today, value: S.oneOff || S.shopDay || '', 'aria-describedby': 'trip-help-' + where });
+    var input = h('input', { class: 'input', type: 'date', id: 'trip-day-' + where, name: 'trip-day', min: S.today, value: tripDraft || S.oneOff || S.shopDay || '', 'aria-describedby': 'trip-help-' + where, 'data-k': 'trip-input-' + where,
+      oninput: function (e) { tripDraft = e.currentTarget.value; } });
     var help = h('p', { class: 'help', id: 'trip-help-' + where, text: 'Ads are checked against this day.' });
     var set = function (day, btn) {
       var done = busy(btn, 'Saving…');
       send('pageSetTrip', [day]).then(function (state) {
         if (state.error) { done(); help.textContent = state.error; help.className = 'help help--error'; return; }
-        tripOpen = ''; render();
+        tripOpen = ''; tripDraft = ''; render(); focusKey('trip-' + where);
       }, function (e) { done(); help.textContent = 'That did not save. ' + e.message; help.className = 'help help--error'; });
     };
-    return h('form', { class: 'trip-form', novalidate: true, onsubmit: function (e) { e.preventDefault(); set(input.value, e.submitter || e.target.querySelector('button')); } },
+    return h('form', { class: 'trip-form', novalidate: true, onsubmit: function (e) {
+      e.preventDefault();
+      var btn = e.submitter || e.target.querySelector('button');
+      if (!isBusy(btn)) set(input.value, btn);
+    } },
       h('div', { class: 'trip-form__row' },
         h('div', { class: 'field' }, h('label', { for: 'trip-day-' + where, text: 'Shopping day this time' }), input),
         h('button', { class: 'btn', type: 'submit', text: 'Use this day' }),
@@ -393,7 +426,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
     return h('div', { class: 'well' },
       h('div', { class: 'well__top' },
         h('p', { class: 'well__label', text: tripLine() }),
-        button(isOpen ? 'Close' : 'Change day', { class: 'btn btn--plain', 'aria-expanded': String(isOpen), 'data-k': 'trip-' + where }, function () { tripOpen = isOpen ? '' : where; render(); if (tripOpen) $('trip-day-' + where).focus(); })),
+        button(isOpen ? 'Close' : 'Change day', { class: 'btn btn--plain', 'aria-expanded': String(isOpen), 'data-k': 'trip-' + where }, function () { tripOpen = isOpen ? '' : where; tripDraft = ''; render(); if (tripOpen) $('trip-day-' + where).focus(); })),
       figure,
       rest ? h('p', { class: 'well__label', text: rest }) : null,
       isOpen ? tripForm(where) : null);
@@ -402,24 +435,24 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
   function banners() {
     var out = [];
     if (S && S.warning) out.push(h('p', { class: 'band', role: 'alert' }, h('strong', { text: 'Don’t trust this list yet. ' }), S.warning.replace(/^Don.t trust this list:\s*/i, '').replace(/^./, function (c) { return c.toUpperCase(); })));
-    if (stale && S) out.push(h('p', { class: 'note note--error', role: 'status', text: 'Could not update: ' + stale + ' This is the list from ' + clock(loadedAt) + '.' }));
+    if (stale && S) out.push(h('p', { class: 'note note--error', role: 'status', text: 'Could not update. ' + sentence(stale) + ' This is the list from ' + when(loadedAt) + '.' }));
+    else if (loading && S && Date.now() - loadedAt > 60000) out.push(h('p', { class: 'note', role: 'status', text: 'This is the list from ' + when(loadedAt) + '. Getting the current one…' }));
     return out;
   }
-  function foot() {
-    var text = saving ? 'Saving…' : loading ? 'Updating…' : loadedAt ? 'Updated ' + clock(loadedAt) : '';
+  function foot(where) {
+    var text = saving ? 'Saving…' : loading ? 'Updating…' : loadedAt ? 'Updated ' + when(loadedAt) : '';
     return h('div', { class: 'foot' }, h('p', { role: 'status', text: text }),
-      button('Refresh', { class: 'btn btn--plain' }, function (e) { var done = busy(e.currentTarget, 'Refreshing…'); refresh().then(done, done); }));
+      button('Refresh', { class: 'btn btn--plain', 'data-k': 'refresh-' + where }, function (e) { var done = busy(e.currentTarget, 'Refreshing…'); refresh().then(done, done); }));
   }
   function skeleton() {
     return h('div', { class: 'skel', 'aria-busy': 'true', 'aria-label': 'Loading the list' }, h('span'), h('span'), h('span'), h('span'), h('span'), h('span'));
   }
-  function broken(title) {
+  function broken(where) {
     var text = S && S.problem ? S.problem : stale;
-    return [h('h2', { tabindex: '-1', text: title }),
-      h('div', { class: 'empty', role: 'alert' },
-        h('p', null, h('strong', { text: S && S.problem ? 'The sheet needs fixing before this page can use it.' : 'Could not reach the sheet.' })),
-        h('p', { text: text }),
-        button('Try again', null, function (e) { var done = busy(e.currentTarget, 'Trying…'); refresh().then(done, done); }))];
+    return h('div', { class: 'empty', role: 'alert' },
+      h('p', null, h('strong', { text: S && S.problem ? 'The sheet needs fixing before this page can use it.' : 'Could not reach the sheet.' })),
+      h('p', { text: text }),
+      button('Try again', { 'data-k': 'retry-' + where }, function (e) { var done = busy(e.currentTarget, 'Trying…'); refresh().then(done, done); }));
   }
 
   /* ---------- Screen: the list ---------- */
@@ -428,14 +461,16 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
     var box = h('input', { type: 'checkbox', 'aria-label': 'Bought: ' + it.item, checked: isBought(it), 'data-k': where + '-tick-' + keyOf(it) });
     box.addEventListener('change', function () {
       var k = keyOf(it), want = box.checked;
-      ticks[k] = want; render();
-      send('pageSetBought', [it.row, it.item, want]).then(function (state) {
+      ticks[k] = want;
+      var sent = send('pageSetBought', [it.row, it.item, want]);
+      render();
+      sent.then(function (state) {
         if (ticks[k] === want) delete ticks[k];
-        if (state.error) note = { text: state.error, error: true };
+        if (state.error) note = { text: state.error, error: true, where: where };
         render();
       }, function (e) {
         delete ticks[k];
-        note = { text: 'That tick did not save. ' + e.message, error: true };
+        note = { text: 'That tick did not save. ' + sentence(e.message), error: true, where: where };
         render();
       });
     });
@@ -456,8 +491,8 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
     return h('form', { class: 'add', novalidate: true, onsubmit: function (e) {
       e.preventDefault();
       var name = input.value.replace(/\s+/g, ' ').trim();
-      if (!name) { note = { text: 'Type an item first.', error: true }; render(); $('add-item').focus(); return; }
-      input.value = ''; adding.push(name); note = null; render(); $('add-item').focus();
+      if (!name) { note = { text: 'Type an item first.', error: true }; render(); input.focus(); return; }
+      input.value = ''; adding.push(name); note = null; render(); input.focus();
       var done = function () { adding.splice(adding.indexOf(name), 1); };
       send('pageAddItem', [name]).then(function (state) {
         done();
@@ -469,28 +504,30 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
       h('label', { for: 'add-item', text: 'Add an item' }),
       h('div', { class: 'add__row' }, input, h('button', { class: 'btn btn--primary', type: 'submit', text: 'Add' })));
   }
-  function noteLine() {
-    if (!note) return null;
+  /** The latest message, shown once: on the screen where it arose. */
+  function noteLine(where) {
+    if (!note || (note.where || 'list') !== where) return null;
     return h('div', { class: 'note' + (note.error ? ' note--error' : ''), role: note.error ? 'alert' : 'status' },
       h('p', { text: note.text }),
       note.undo ? button('Undo', { class: 'btn btn--plain' }, note.undo) : null);
   }
   function renderList() {
-    var el = $('view-list'), keep = document.activeElement && document.activeElement.id === 'add-item' ? $('add-item').value : null;
-    el.replaceChildren();
-    if (!S || S.problem) {
-      if (loading) add(el, [h('h2', { tabindex: '-1', text: 'Your list' }), skeleton()]);
-      else add(el, broken('Your list'));
-      return;
+    if (!listParts) {
+      listParts = { top: h('div', { class: 'slot' }), form: addForm(), rest: h('div', { class: 'slot' }) };
+      $('view-list').replaceChildren(h('h2', { tabindex: '-1', text: 'Your list' }), listParts.top, listParts.form, listParts.rest);
     }
+    var top = listParts.top, rest = listParts.rest;
+    top.replaceChildren(); rest.replaceChildren();
+    listParts.form.hidden = !S || !!S.problem;
+    if (!S || S.problem) { add(top, loading ? skeleton() : broken('list')); return; }
     var all = items(), todo = all.filter(function (it) { return !isBought(it); }), got = all.filter(isBought);
     var rows = todo.map(listRow).concat(adding.map(function (name) {
       return h('li', { class: 'row row--wait' }, h('span', { class: 'tick' }), h('span', { class: 'row__main' },
         h('span', { class: 'row__text' }, h('span', { class: 'row__name', text: name })), h('span', { class: 'tag tag--out', text: 'Adding' })));
     }));
-    add(el, [
-      h('h2', { tabindex: '-1', text: 'Your list' }),
-      banners(), well('list'), addForm(), noteLine(),
+    add(top, [banners(), well('list')]);
+    add(rest, [
+      noteLine('list'),
       rows.length ? h('ul', { class: 'ruled' }, rows)
         : h('div', { class: 'empty' }, h('p', null, h('strong', { text: got.length ? 'Everything on the list is bought.' : 'Your list is empty.' })),
             h('p', { text: 'Add the next thing you need in the box above. Anyone with this page can add to the same list.' })),
@@ -498,9 +535,8 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
         h('div', { class: 'group__head' }, h('h3', { text: 'Bought' }),
           button('Finish the trip', { class: 'btn btn--plain' }, function () { go('till'); })),
         h('ul', { class: 'ruled' }, got.map(listRow))) : null,
-      foot()
+      foot('list')
     ]);
-    if (keep !== null) { $('add-item').value = keep; $('add-item').focus(); }
   }
 
   /* ---------- Screen: one item (add a deal) ---------- */
@@ -570,6 +606,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
       return { qty: Number(f.qty.input.value) || 1, staple: staple.checked, product: f.product.input.value, ss: f.ss.input.value,
         best: f.best.input.value, store: f.store.input.value, valid: f.valid.input.value, link: f.link.input.value.trim() };
     };
+    var shown = null; // what the form held when it opened; set once it is built
     var fail = function (msg) {
       var where = /Superstore price/.test(msg) ? f.ss : /ad price/.test(msg) ? f.best : /last day/.test(msg) ? f.valid : /ad link/.test(msg) ? f.link : null;
       if (where) { where.fail(msg); where.input.focus(); return; }
@@ -578,7 +615,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
     var save = function (d, btn, label) {
       problem.hidden = true;
       var done = busy(btn, label);
-      send('pageSaveItem', [it.row, it.item, d]).then(function (state) {
+      send('pageSaveItem', [it.row, it.item, d, shown]).then(function (state) {
         if (state.error) { done(); fail(state.error); return; }
         $('view-item').replaceChildren(); // draw the item again from what the sheet now says
         render();
@@ -589,6 +626,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
 
     var form = h('form', { class: 'steps', novalidate: true, onsubmit: function (e) {
       e.preventDefault();
+      if (isBusy(saveBtn)) return;
       var okSs = check(f.ss), okBest = check(f.best);
       if (!okSs) { f.ss.input.focus(); return; }
       if (!okBest) { f.best.input.focus(); return; }
@@ -620,6 +658,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
         button('Remove from the list', { class: 'btn btn--plain' }, function (e) { removeItem(it, e.currentTarget); })));
 
     add(el, [h('div', { class: 'actions' }, button('Back to the list', { class: 'btn btn--plain back' }, function () { go('list'); })), banners(), itemHead(it), form]);
+    shown = values();
   }
   function removeItem(it, btn) {
     var done = busy(btn, 'Removing…');
@@ -640,7 +679,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
 
   function ticketRow(it) {
     var bought = isBought(it), meta = [];
-    var sale = it.status === 'Superstore sale';
+    var sale = dealOf(it) === 'Superstore sale';
     meta.push(sentence((sale ? 'Superstore’s own sale' : it.store || 'Store not set') + (it.validText ? ', until ' + it.validText : '')));
     if (it.qty > 1) meta.push('Buying ' + it.qty + '.');
     if (it.ss !== '' && !sale) meta.push('Superstore price ' + money(it.ss) + (it.qty > 1 ? ' each.' : '.'));
@@ -651,7 +690,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
       h('p', { class: 'ticket__price figure num', text: money(it.best) }),
       h('div', { class: 'ticket__body' },
         h('p', { class: 'ticket__meta', text: meta.join(' ') }),
-        it.status === 'Superstore sale' ? null
+        sale ? null
           : it.link ? h('a', { class: 'btn', href: it.link, target: '_blank', rel: 'noopener', text: 'Open the ad' })
           : button('Add the ad link', null, function () { go('item', { row: it.row, item: it.item }); })));
   }
@@ -670,13 +709,13 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
   function tripBox() {
     var n = items().filter(isBought).length, year = S.year;
     var yearLine = year && year.trips ? 'Saved so far in ' + S.today.slice(0, 4) + ': ' + money(year.saved) + ' over ' + plural(year.trips, 'trip', 'trips') + '.' : '';
-    var result = h('p', { class: 'help', role: 'status', text: yearLine });
+    var result = h('p', { class: 'help', role: 'status', tabindex: '-1', text: yearLine });
     var record = function (e) {
       var done = busy(e.currentTarget, 'Recording…');
       send('pageRecordTrip').then(function (state) {
         confirmTrip = false; render();
         var line = document.querySelector('#view-till .trip-result');
-        if (line) line.textContent = state.error || state.message;
+        if (line) { line.textContent = state.error || state.message; line.focus({ preventScroll: true }); }
       }, function (err) { done(); result.textContent = 'That did not save. ' + err.message; result.className = 'help help--error trip-result'; });
     };
     result.classList.add('trip-result');
@@ -685,24 +724,20 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
       h('p', { text: n ? 'Recording the trip adds its savings to your yearly total and takes the ' + plural(n, 'bought item', 'bought items') + ' off the list.'
         : 'Tick what you bought, then record the trip. Its savings go into your yearly total.' }),
       confirmTrip
-        ? h('div', { class: 'actions' }, button('Yes, record it', { class: 'btn btn--primary' }, record), button('Not yet', null, function () { confirmTrip = false; render(); }))
-        : h('div', { class: 'actions' }, button('Record this trip', { class: n ? 'btn btn--primary' : 'btn', disabled: !n, 'aria-describedby': 'trip-why' }, function () { confirmTrip = true; render(); })),
+        ? h('div', { class: 'actions' }, button('Yes, record it', { class: 'btn btn--primary', 'data-k': 'trip-rec' }, record), button('Not yet', null, function () { confirmTrip = false; render(); focusKey('trip-rec'); }))
+        : h('div', { class: 'actions' }, button('Record this trip', { class: n ? 'btn btn--primary' : 'btn', disabled: !n, 'aria-describedby': 'trip-why', 'data-k': 'trip-rec' }, function () { confirmTrip = true; render(); focusKey('trip-rec'); })),
       h('p', { class: 'visually-hidden', id: 'trip-why', text: n ? '' : 'Nothing is ticked as bought yet.' }),
       result);
   }
   function renderTill() {
     var el = $('view-till');
     el.replaceChildren();
-    if (!S || S.problem) {
-      if (loading) add(el, [h('h2', { tabindex: '-1', text: 'At the till' }), skeleton()]);
-      else add(el, broken('At the till'));
-      return;
-    }
-    var by = function (status) { return items().filter(function (it) { return it.status === status; }).map(ticketRow); };
+    if (!S || S.problem) { add(el, [h('h2', { tabindex: '-1', text: 'At the till' }), loading ? skeleton() : broken('till')]); return; }
+    var by = function (status) { return items().filter(function (it) { return dealOf(it) === status; }).map(ticketRow); };
     var show = by('Matched'), early = by('Shop early'), sale = by('Superstore sale'), stock = (S.stock || []).map(stockRow);
     add(el, [
       h('h2', { tabindex: '-1', text: 'At the till' }),
-      banners(), well('till'),
+      banners(), well('till'), noteLine('till'),
       show.length + early.length + sale.length + stock.length ? null
         : h('div', { class: 'empty' }, h('p', null, h('strong', { text: 'Nothing to show the cashier yet.' })),
             h('p', { text: 'Open an item on the list, search the flyers, and save any deal you find. Matches land here.' }),
@@ -713,18 +748,16 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
       section('Stock up: staples at a good price', stock, '', true),
       S.notice ? h('p', { class: 'help', text: S.notice }) : null,
       tripBox(),
-      foot()
+      foot('till')
     ]);
   }
 
   /* ---------- Drawing ---------- */
 
   function render() {
-    var active = document.activeElement, focusKey = active && active.getAttribute ? active.getAttribute('data-k') : '';
+    var active = document.activeElement, key = active && active.getAttribute ? active.getAttribute('data-k') : '';
     draw();
-    if (!focusKey) return;
-    var again = Array.prototype.filter.call(document.querySelectorAll('[data-k]'), function (x) { return x.getAttribute('data-k') === focusKey; })[0];
-    if (again && again !== document.activeElement) again.focus({ preventScroll: true });
+    if (key && !(document.activeElement && document.activeElement.getAttribute('data-k') === key)) focusKey(key);
   }
   function draw() {
     document.body.setAttribute('data-view', view);
@@ -737,7 +770,7 @@ body[data-view="list"] #view-list, body[data-view="item"] #view-item, body[data-
     // The item screen is drawn when it opens and after a save. A background refresh only updates its verdict, so typing is never wiped.
     if (view === 'item') {
       var it = find(open), head = $('item-head');
-      if (!it) { view = 'list'; open = null; draw(); return; }
+      if (!it) { note = { text: sentence(open.item + ' is no longer on the list') }; view = 'list'; open = null; draw(); return; }
       if (!head) renderItem(); else if (!head.contains(document.activeElement)) head.replaceWith(itemHead(it));
     } else $('view-item').replaceChildren();
   }

@@ -107,7 +107,7 @@ test('page: a change still lands on the right item after rows have moved', () =>
   s = plain(g.pageSetBought(2, 'rice', true));
   assert.strictEqual(s.items[0].bought, true);
   assert.strictEqual(s.items[0].status, 'Bought');
-  assert.strictEqual(plain(g.pageSaveItem(3, 'milk', deal())).error, 'That item is no longer on the list. The list below is up to date.');
+  assert.strictEqual(plain(g.pageSaveItem(3, 'milk', deal())).error, 'That item is no longer on the list.');
 });
 
 test('page: removing an item can be undone with everything that was typed for it', () => {
@@ -180,4 +180,68 @@ test('page: the store picker lists the Settings stores with how Superstore treat
   const stores = plain(g.pageLoad()).stores;
   const kind = name => stores.filter(s => s.name === name)[0].kind;
   assert.deepStrictEqual([kind('Walmart'), kind('Costco'), kind('Superstore (its own sale)')], ['yes?', 'no', 'ss']);
+});
+
+test('page: an item ticked as bought keeps its deal, so the till can still show the ad', () => {
+  const env = pageEnv(), g = env.ctx;
+  g.pageAddItem('rice'); g.pageAddItem('eggs');
+  g.pageSaveItem(2, 'rice', deal({ qty: 2 }));
+  const s = plain(g.pageSetBought(2, 'rice', true));
+  const rice = s.items[0];
+  assert.deepStrictEqual([rice.status, rice.deal, rice.savings, rice.link], ['Bought', 'Matched', 3, 'https://flipp.com/en-ca/item/123']);
+  assert.deepStrictEqual(s.summary, { matched: 1, savings: 3, todo: 1, ended: 0, bought: 1 }, 'the saving still counts once the item is in the trolley');
+  assert.deepStrictEqual([s.items[1].status, s.items[1].deal], ['Look up', 'Look up']);
+});
+
+test('page: a save writes only what the person changed, so it cannot wipe what someone else just saved', () => {
+  const env = pageEnv(), g = env.ctx;
+  g.pageAddItem('rice');
+  const blankForm = { qty: 1, staple: false, product: '', ss: '', best: '', store: '', valid: '', link: '' }; // what phone A's form showed
+  g.pageSaveItem(2, 'rice', deal());                                                                        // phone B types the whole deal
+  const s = plain(g.pageSaveItem(2, 'rice', Object.assign({}, blankForm, { qty: 3 }), blankForm));         // phone A only changes how many
+  assert.strictEqual(s.error, '');
+  const it = s.items[0];
+  assert.deepStrictEqual([it.qty, it.product, it.ss, it.best, it.store, it.valid, it.link, it.status],
+    [3, 'Maseca corn flour 1 kg', 5.99, 4.49, 'Walmart', todayPlus(3), 'https://flipp.com/en-ca/item/123', 'Matched']);
+
+  // Something typed in the sheet that the page shows differently (half a pack) is left alone by an unrelated save.
+  env.ss.getSheetByName('List').getRange(2, g.L.qty + 1).setValue(0.5);
+  const shown = { qty: 1, staple: false, product: it.product, ss: 5.99, best: 4.49, store: 'Walmart', valid: it.valid, link: it.link };
+  g.pageSaveItem(2, 'rice', Object.assign({}, shown, { staple: true }), shown);
+  assert.strictEqual(cell(env, 2, 'qty'), 0.5);
+  assert.strictEqual(cell(env, 2, 'staple'), true);
+
+  // Clearing a box on purpose still clears it.
+  g.pageSaveItem(2, 'rice', Object.assign({}, shown, { link: '' }), shown);
+  assert.strictEqual(cell(env, 2, 'flyer'), '');
+});
+
+test('page: a one-off day is stored as a plain date, with no time of day', () => {
+  const env = pageEnv(), g = env.ctx;
+  g.pageSetTrip(todayPlus(4));
+  const sh = env.ss.getSheetByName('Settings');
+  let v = null;
+  for (let r = 2; r < 20; r++) if (sh.peek(r, 1).v === 'One-off shopping date') v = sh.peek(r, 2).v;
+  assert.strictEqual(Object.prototype.toString.call(v), '[object Date]');
+  const inVancouver = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' }).format(v);
+  assert.match(inVancouver, new RegExp('^' + todayPlus(4) + ',? 00:00:00$'));
+  // The helper holds on the days the clocks change, when "noon minus twelve hours" is not midnight.
+  ['2026-03-08', '2026-11-01', '2027-03-14'].forEach(day => {
+    const d = g.dayStart_(day);
+    const at = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' }).format(d);
+    assert.match(at, new RegExp('^' + day + ',? 00:00:00$'), day);
+  });
+});
+
+test('page: a new item starts clean, and a name that looks like a date stays a name', () => {
+  const env = pageEnv(), g = env.ctx, sh = env.ss.getSheetByName('List');
+  sh.getRange(2, g.L.bought + 1).setValue(true);   // ticks left behind on an empty row
+  sh.getRange(2, g.L.staple + 1).setValue(true);
+  let s = plain(g.pageAddItem('7-11 coffee'));
+  assert.deepStrictEqual([s.items[0].row, s.items[0].bought, s.items[0].staple], [2, false, false]);
+  s = plain(g.pageAddItem('7-11'));
+  assert.strictEqual(cell(env, 3, 'item'), '7-11', 'kept as text, not turned into July 11');
+  s = plain(g.pageSetBought(3, '7-11', true));
+  assert.strictEqual(s.error, '');
+  assert.strictEqual(s.items.filter(i => i.item === '7-11')[0].bought, true);
 });

@@ -163,17 +163,28 @@ the sheet and the Checkout tab always show the same thing, and you can use which
   searches as the sheet. Type the product and Superstore price, then the ad price, pick the store from a list
   and the ad's last day from a calendar, and paste the ad's link. **Save**, and the verdict appears at the top.
 - **At the till:** each match with its price set large and an **Open the ad** button to show the cashier, then
-  Superstore's own sales and staples at a good price. **Record this trip** saves the savings and clears what you bought.
+  Superstore's own sales and staples at a good price. Tick things off here as well: a ticked item stays on this
+  screen, crossed out, so its ad is still one tap away when you reach the cashier. **Record this trip** saves the
+  savings and clears what you bought.
 
 Also: **Change day** when you are shopping on a different day this time, **Undo** after removing an item, and if the
-phone loses its signal in the store the last list it loaded stays on screen, marked with the time. On a computer
-the list and the till view sit side by side.
+phone loses its signal in the store the last list it loaded stays on screen, marked with the day and time. On a
+computer the list and the till view sit side by side.
+
+Two people can use it at once. A save only writes the boxes you changed, so if one of you types a deal while the
+other still has the same item open, neither wipes out the other. Adding or saving takes a few seconds, because
+the sheet works out the answer each time.
 
 **Look before you set it up:** open [`dist/preview.html`](dist/preview.html) in a browser. It is the real page with
 sample groceries and nothing saved.
 
 **Honest status:** the page has been tested in a real browser against a stand-in for Google Sheets, not yet inside
-Google. If it says it cannot reach the sheet the first time, note the message it shows.
+Google. If it says it cannot reach the sheet the first time, note the message it shows. Two things to expect:
+
+- **A phone signed in to more than one Google account** can show a Google error page instead of the list. Open the
+  address in a private/incognito tab and sign in with the one account, or sign out of the others in that browser.
+- If Google refuses a permission the first time the page opens, that is the one thing this page needs that the
+  add-on alone did not. Note the exact message.
 
 ### Turn it on (about 5 minutes, on a computer)
 
@@ -195,6 +206,8 @@ The address stays the same.
 2. **Deploy ▸ Manage deployments ▸ ✏️**, change **Who has access** to **Anyone with a Google account**, and **Deploy**.
 3. Send them the page's address. The first time, Google asks them to allow the script
    ("Google hasn't verified this app" is normal: **Advanced ▸ Go to project ▸ Allow**).
+4. On the **Settings** tab, type the address for **Alert emails**. Left blank, an alert set off from the page can
+   go to whoever happened to be using the page at that moment.
 
 The page runs as whoever opens it, so only people the sheet is shared with can see or change the list.
 Anyone else who gets the address sees an error, not your groceries.

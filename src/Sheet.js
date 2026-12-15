@@ -228,6 +228,21 @@ function dateFromYmd_(s) {
   return new Date(p[0], p[1] - 1, p[2], 12);
 }
 
+/**
+ * 'YYYY-MM-DD' as the very start of that day in Vancouver: a date with no time of day, the
+ * same as a date typed into a cell. For settings the sheet compares as whole days.
+ */
+function dayStart_(s) {
+  var d = dateFromYmd_(s);
+  for (var pass = 0; pass < 2; pass++) {
+    var p = Utilities.formatDate(d, TZ, 'H:m:s').split(':').map(Number);
+    var secs = (p[0] * 60 + p[1]) * 60 + p[2];
+    if (secs > 43200) secs -= 86400; // landed late on the evening before (a clock-change day): go forward
+    d = new Date(d.getTime() - secs * 1000);
+  }
+  return d;
+}
+
 /** The "Add-on script" line on Settings: shows the add-on is installed, or that something is wrong. */
 function setAddonMarker_(text) {
   var sh = sheet_(TAB.settings);

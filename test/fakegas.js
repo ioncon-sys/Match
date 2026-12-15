@@ -86,6 +86,9 @@ function range(sh, r, c, nr, nc) {
     if (x.dv && x.dv.strictDate && !blank(v) && !(v instanceof sh.book.DateClass) && !(v instanceof Date)) {
       throw new Error(`${sh.name}!${numToCol(c)}: the cell only accepts a date, got ${JSON.stringify(v)}`);
     }
+    // As in Google: text that looks like a date ("7-11", "1/2") is stored as a date, unless the cell is set to plain text.
+    const m = typeof v === 'string' && x.fmt !== '@' ? /^(\d{1,2})[-\/](\d{1,2})$/.exec(v) : null;
+    if (m && +m[1] <= 12 && +m[2] <= 31) v = new Date(new Date().getFullYear(), +m[1] - 1, +m[2], 12);
     x.v = v === null || v === undefined ? '' : v; x.f = '';
   };
   const read = pick => { sh.book.recalc(); return Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => pick(sh.peek(r + i, c + j)))); };
@@ -107,6 +110,7 @@ function range(sh, r, c, nr, nc) {
     getDataValidation: () => sh.peek(r, c).dv || null,
     setDataValidation: (dv) => each(x => { x.dv = dv; }),
     clearDataValidations: () => each(x => { delete x.dv; }),
+    setNumberFormat: (f) => each(x => { x.fmt = f; }),
     setNote: (t) => each(x => { x.note = t; }),
     clearNote: () => each(x => { delete x.note; }),
     getNote: () => sh.peek(r, c).note || '',
@@ -238,6 +242,8 @@ function makeEnv(fetchHandler) {
       sleep: () => {},
       formatDate: (d, tz, fmt) => fmt === 'yyyy-MM-dd'
         ? new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+        : fmt === 'H:m:s'
+        ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(d)
         : new Intl.DateTimeFormat('en-CA', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(d)
     },
     UrlFetchApp: { fetch: (url, params) => { fetches.push({ url, params }); return fetchHandler(url, params); } },

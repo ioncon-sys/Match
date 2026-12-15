@@ -137,7 +137,7 @@ test('page in a browser: when the sheet cannot be reached the last list stays, c
   env.down = true;
   await page.reload();
   await page.locator('#view-list .row', { hasText: 'rice' }).waitFor();
-  await page.getByText(/Could not update: Network error This is the list from/).first().waitFor();
+  await page.getByText(/Could not update\. Network error\. This is the list from/).first().waitFor();
   // A phone that has never loaded the list says what is wrong instead of showing an empty list.
   await page.evaluate(() => localStorage.clear());
   await page.reload();
@@ -156,4 +156,95 @@ test('page in a browser: on a wide screen the list and the till sit side by side
   assert.ok(await page.locator('#view-list').isVisible());
   assert.ok(!(await page.locator('.tabs').isVisible()));
   await noSideScroll();
+});
+
+test('page in a browser: a ticked item stays at the till with its ad, and a tick that fails says so', { skip }, async (t) => {
+  const { env, page, errors } = await open(t);
+  env.ctx.pageAddItem('rice');
+  env.ctx.pageSaveItem(2, 'rice', { qty: 2, staple: false, product: 'Basmati rice 2 kg', ss: '9.99', best: '7.99', store: 'Walmart', valid: todayPlus(2), link: 'https://flipp.com/en-ca/item/9' });
+  await page.reload();
+  const till = page.locator('#view-till');
+  await page.getByRole('tab', { name: /At the till \(1\)/ }).click();
+  const row = till.locator('.ticket > li', { hasText: 'Basmati rice 2 kg' });
+  await row.getByLabel('Bought: rice').check();
+  await page.waitForFunction(() => /Updated/.test(document.querySelector('#view-till .foot').textContent));
+  assert.strictEqual(env.ss.getSheetByName('List').getRange('D2').getValue(), true, 'the tick reached the sheet');
+  // Still there, still showing the ad to open, and the saving still counts.
+  await page.getByRole('tab', { name: /At the till \(1\)/ }).waitFor();
+  assert.strictEqual(await row.getByRole('link', { name: 'Open the ad' }).getAttribute('href'), 'https://flipp.com/en-ca/item/9');
+  await till.getByText('$4.00', { exact: true }).waitFor();
+  assert.strictEqual(await till.getByText('Nothing to show the cashier yet').count(), 0);
+  // It can be unticked right there.
+  await row.getByLabel('Bought: rice').uncheck();
+  await page.waitForFunction(() => /Updated/.test(document.querySelector('#view-till .foot').textContent));
+  assert.strictEqual(env.ss.getSheetByName('List').getRange('D2').getValue(), false);
+  assert.deepStrictEqual(errors, []);
+  // A tick that does not reach the sheet is put back, with the reason, on this screen.
+  env.down = true;
+  await row.getByLabel('Bought: rice').check();
+  await till.getByText(/That tick did not save\. Network error/).waitFor();
+  assert.strictEqual(await row.getByLabel('Bought: rice').isChecked(), false);
+});
+
+test('page in a browser: typing is never lost to an update, and Back does not pile up', { skip }, async (t) => {
+  const { env, page, errors } = await open(t);
+  env.ctx.pageAddItem('rice'); env.ctx.pageAddItem('eggs');
+  await page.reload();
+  const list = page.locator('#view-list'), item = page.locator('#view-item');
+  await list.locator('.row', { hasText: 'rice' }).waitFor();
+
+  // Half-typed item, then a tick: the words stay in the box, and it is the same box.
+  const box = list.getByLabel('Add an item');
+  await box.fill('corn fl');
+  await box.evaluate(el => { el.dataset.mark = 'same'; });
+  await list.getByLabel('Bought: eggs').check();
+  await page.waitForFunction(() => /Updated/.test(document.querySelector('#view-list .foot').textContent));
+  assert.strictEqual(await box.inputValue(), 'corn fl');
+  assert.strictEqual(await box.getAttribute('data-mark'), 'same');
+  await box.fill('');
+
+  // A day being picked survives the list updating underneath it.
+  await list.getByRole('button', { name: 'Change day' }).click();
+  await list.getByLabel('Shopping day').fill(todayPlus(6));
+  await list.getByLabel('Bought: eggs').uncheck();
+  await page.waitForFunction(() => /Updated/.test(document.querySelector('#view-list .foot').textContent));
+  assert.strictEqual(await list.getByLabel('Shopping day').inputValue(), todayPlus(6));
+
+  // In and out of an item several times adds one step to the phone's Back, not one each time.
+  const before = await page.evaluate(() => history.length);
+  for (let i = 0; i < 3; i++) {
+    await list.getByRole('button', { name: /rice/ }).click();
+    await item.getByRole('heading', { name: 'rice' }).waitFor();
+    await item.getByRole('button', { name: 'Back to the list' }).click();
+    await list.getByRole('heading', { name: 'Your list' }).waitFor();
+  }
+  assert.ok(await page.evaluate(() => history.length) - before <= 1, 'history does not grow with every visit');
+  await list.getByRole('button', { name: /rice/ }).click();
+  await item.getByRole('heading', { name: 'rice' }).waitFor();
+  await page.goBack();
+  await list.getByRole('heading', { name: 'Your list' }).waitFor();
+  assert.ok(await list.isVisible(), 'the phone\'s Back button returns to the list');
+  assert.deepStrictEqual(errors, []);
+});
+
+test('page in a browser: on a wide screen, opening another item never leaves the first one\'s form behind', { skip }, async (t) => {
+  const { env, page } = await open(t, { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+  env.ctx.pageAddItem('rice'); env.ctx.pageAddItem('eggs');
+  env.ctx.pageSaveItem(2, 'rice', { qty: 1, staple: false, product: 'Basmati rice 2 kg', ss: '9.99', best: '7.99', store: 'Walmart', valid: todayPlus(2), link: '' });
+  env.ctx.pageSaveItem(3, 'eggs', { qty: 1, staple: false, product: 'Large eggs 12', ss: '4.99', best: '3.99', store: 'Walmart', valid: todayPlus(2), link: '' });
+  await page.reload();
+  const item = page.locator('#view-item');
+  await page.locator('#view-list').getByRole('button', { name: /rice/ }).click();
+  await item.getByRole('heading', { name: 'rice' }).waitFor();
+  assert.strictEqual(await item.getByLabel('Exact product (brand and size)').inputValue(), 'Basmati rice 2 kg');
+  // The till is on screen too: go from there straight to another item.
+  await page.locator('#view-till .ticket > li', { hasText: 'Large eggs 12' }).getByRole('button', { name: 'Add the ad link' }).click();
+  await item.getByRole('heading', { name: 'eggs' }).waitFor();
+  assert.strictEqual(await item.getByLabel('Exact product (brand and size)').inputValue(), 'Large eggs 12', 'the form belongs to the item in the heading');
+  await item.getByLabel('Link to the ad').fill('https://flipp.com/en-ca/item/77');
+  await item.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+  const sheet = env.ss.getSheetByName('List');
+  assert.deepStrictEqual([sheet.getRange('E2').getValue(), sheet.getRange('M2').getValue()], ['Basmati rice 2 kg', ''], 'rice is untouched');
+  assert.deepStrictEqual([sheet.getRange('E3').getValue(), sheet.getRange('M3').getValue()], ['Large eggs 12', 'https://flipp.com/en-ca/item/77']);
 });
