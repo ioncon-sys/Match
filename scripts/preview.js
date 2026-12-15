@@ -6,7 +6,7 @@ const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const logic = ['src/Util.js', 'src/Formulas.js', 'src/Layout.js', 'src/Match.js', 'src/Sources.js', 'src/WebApp.js'].map(read).join('\n');
 const stub = '<script>\n(function () {\n' + logic + '\n' + read('web/preview-stub.js') + '\n})();\n</' + 'script>\n';
-const flag = '<div class="container preview-flag"><p class="band" role="note">A preview with sample groceries. Nothing you do here is saved.</p></div>\n';
+const flag = '<aside class="container preview-flag" aria-label="About this preview"><p class="band">A preview with sample groceries. Nothing you do here is saved.</p></aside>\n';
 let page = read('web/page.html');
 const mark = '<script>\n(function () {\n  \'use strict\';';
 if (!page.includes(mark) || !page.includes('<main ')) throw new Error('web/page.html changed shape; update scripts/preview.js');
